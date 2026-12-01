@@ -48,3 +48,35 @@ func TestActiveCatalogRule(t *testing.T) {
 		}
 	})
 }
+
+func TestOfferBelongsToProductRule(t *testing.T) {
+	t.Run("offer belongs to product", func(t *testing.T) {
+		q, p, o := validScenario()
+
+		violations := domain.OfferBelongsToProductRule{}.Check(q, p, o)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+
+	t.Run("offer points to another product", func(t *testing.T) {
+		q, p, o := validScenario()
+		o.ProductID = "another_product"
+		violations := domain.OfferBelongsToProductRule{}.Check(q, p, o)
+
+		if len(violations) != 1 || violations[0].Field != "offer_id" {
+			t.Fatalf("expected offer_id violation, got %v", violations)
+		}
+	})
+
+	t.Run("product does not list the offer", func(t *testing.T) {
+		q, p, o := validScenario()
+		p.Offers = []string{"another_offer"}
+		violations := domain.OfferBelongsToProductRule{}.Check(q, p, o)
+
+		if len(violations) != 1 || violations[0].Field != "offer_id" {
+			t.Fatalf("expected offer_id violation, got %v", violations)
+		}
+	})
+}
