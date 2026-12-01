@@ -24,3 +24,19 @@ func (e *ValidationError) messages() []string {
 func (e *ValidationError) Error() string {
 	return "validation error: " + strings.Join(e.messages(), "; ")
 }
+
+type QuoteRule interface {
+	Check(q Quote, p Product, o Offer) []Violation
+}
+
+func ValidateQuote(q Quote, p Product, o Offer, rules []QuoteRule) error {
+	var violations []Violation
+	for _, rule := range rules {
+		violations = append(violations, rule.Check(q, p, o)...)
+	}
+
+	if len(violations) > 0 {
+		return &ValidationError{Violations: violations}
+	}
+	return nil
+}
