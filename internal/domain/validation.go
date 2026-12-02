@@ -7,6 +7,14 @@ import (
 type Violation struct {
 	Field   string
 	Message string
+	Value   string
+}
+
+func (v Violation) String() string {
+	if v.Value == "" {
+		return v.Field + ": " + v.Message
+	}
+	return v.Field + ": " + v.Message + " (" + v.Value + ")"
 }
 
 type ValidationError struct {
@@ -16,7 +24,7 @@ type ValidationError struct {
 func (e *ValidationError) messages() []string {
 	violations := make([]string, len(e.Violations))
 	for i, v := range e.Violations {
-		violations[i] = v.Field + ": " + v.Message
+		violations[i] = v.String()
 	}
 	return violations
 }

@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
@@ -9,7 +10,6 @@ import (
 func TestActiveCatalogRule(t *testing.T) {
 	t.Run("active product and offer", func(t *testing.T) {
 		q, p, o := validScenario()
-
 		violations := domain.ActiveCatalogRule{}.Check(q, p, o)
 
 		if len(violations) != 0 {
@@ -22,8 +22,11 @@ func TestActiveCatalogRule(t *testing.T) {
 		p.Active = false
 		violations := domain.ActiveCatalogRule{}.Check(q, p, o)
 
-		if len(violations) != 1 || violations[0].Field != "product_id" {
-			t.Fatalf("expected product_id violation, got %v", violations)
+		want := []domain.Violation{
+			{Field: "product_id", Message: "product is inactive", Value: q.ProductID},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 
@@ -32,8 +35,11 @@ func TestActiveCatalogRule(t *testing.T) {
 		o.Active = false
 		violations := domain.ActiveCatalogRule{}.Check(q, p, o)
 
-		if len(violations) != 1 || violations[0].Field != "offer_id" {
-			t.Fatalf("expected offer_id violation, got %v", violations)
+		want := []domain.Violation{
+			{Field: "offer_id", Message: "offer is inactive", Value: q.OfferID},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 
@@ -43,8 +49,12 @@ func TestActiveCatalogRule(t *testing.T) {
 		o.Active = false
 		violations := domain.ActiveCatalogRule{}.Check(q, p, o)
 
-		if len(violations) != 2 {
-			t.Fatalf("expected 2 violations, got %v", violations)
+		want := []domain.Violation{
+			{Field: "product_id", Message: "product is inactive", Value: q.ProductID},
+			{Field: "offer_id", Message: "offer is inactive", Value: q.OfferID},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 }
@@ -52,7 +62,6 @@ func TestActiveCatalogRule(t *testing.T) {
 func TestOfferBelongsToProductRule(t *testing.T) {
 	t.Run("offer belongs to product", func(t *testing.T) {
 		q, p, o := validScenario()
-
 		violations := domain.OfferBelongsToProductRule{}.Check(q, p, o)
 
 		if len(violations) != 0 {
@@ -65,8 +74,11 @@ func TestOfferBelongsToProductRule(t *testing.T) {
 		o.ProductID = "another_product"
 		violations := domain.OfferBelongsToProductRule{}.Check(q, p, o)
 
-		if len(violations) != 1 || violations[0].Field != "offer_id" {
-			t.Fatalf("expected offer_id violation, got %v", violations)
+		want := []domain.Violation{
+			{Field: "offer_id", Message: "offer does not belong to product", Value: q.OfferID},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 
@@ -75,8 +87,11 @@ func TestOfferBelongsToProductRule(t *testing.T) {
 		p.Offers = []string{"another_offer"}
 		violations := domain.OfferBelongsToProductRule{}.Check(q, p, o)
 
-		if len(violations) != 1 || violations[0].Field != "offer_id" {
-			t.Fatalf("expected offer_id violation, got %v", violations)
+		want := []domain.Violation{
+			{Field: "offer_id", Message: "offer does not belong to product", Value: q.OfferID},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 }
@@ -96,8 +111,11 @@ func TestCoveragesRule(t *testing.T) {
 		q.Coverages["Vendaval"] = domain.MoneyFromFloat(1000)
 		violations := domain.CoveragesRule{}.Check(q, p, o)
 
-		if len(violations) != 1 || violations[0].Field != "coverages.Vendaval" || violations[0].Message != "coverage not offered" {
-			t.Fatalf("expected coverages.Vendaval violation, got %v", violations)
+		want := []domain.Violation{
+			{Field: "coverages", Message: "coverage not offered", Value: "Vendaval"},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 
@@ -106,8 +124,11 @@ func TestCoveragesRule(t *testing.T) {
 		q.Coverages["Incêndio"] = domain.MoneyFromFloat(600000)
 		violations := domain.CoveragesRule{}.Check(q, p, o)
 
-		if len(violations) != 1 || violations[0].Field != "coverages.Incêndio" || violations[0].Message != "coverage exceeds maximum" {
-			t.Fatalf("expected coverages.Incêndio violation, got %v", violations)
+		want := []domain.Violation{
+			{Field: "coverages", Message: "coverage exceeds maximum", Value: "Incêndio"},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 
@@ -118,6 +139,30 @@ func TestCoveragesRule(t *testing.T) {
 
 		if len(violations) != 0 {
 			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+}
+
+func TestAssistancesRule(t *testing.T) {
+	t.Run("assistances within offer", func(t *testing.T) {
+		q, p, o := validScenario()
+		violations := domain.AssistancesRule{}.Check(q, p, o)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+
+	t.Run("assistance not offered", func(t *testing.T) {
+		q, p, o := validScenario()
+		q.Assistances = append(q.Assistances, "Assistência Médica")
+		violations := domain.AssistancesRule{}.Check(q, p, o)
+
+		want := []domain.Violation{
+			{Field: "assistances", Message: "assistance not offered", Value: "Assistência Médica"},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
 		}
 	})
 }

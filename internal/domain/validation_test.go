@@ -8,16 +8,31 @@ import (
 )
 
 func TestValidationErrorMessage(t *testing.T) {
-	err := &domain.ValidationError{
-		Violations: []domain.Violation{
-			{Field: "product_id", Message: "product is inactive"},
-			{Field: "offer_id", Message: "offer is inactive"},
-		},
-	}
-	want := "validation error: product_id: product is inactive; offer_id: offer is inactive"
-	if got := err.Error(); got != want {
-		t.Fatalf("Error() = %q, want %q", got, want)
-	}
+	t.Run("without value", func(t *testing.T) {
+		err := &domain.ValidationError{
+			Violations: []domain.Violation{
+				{Field: "product_id", Message: "product is inactive"},
+				{Field: "offer_id", Message: "offer is inactive"},
+			},
+		}
+		want := "validation error: product_id: product is inactive; offer_id: offer is inactive"
+		if got := err.Error(); got != want {
+			t.Fatalf("Error() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("with value", func(t *testing.T) {
+		err := &domain.ValidationError{
+			Violations: []domain.Violation{
+				{Field: "coverages", Message: "coverage not offered", Value: "Vendaval"},
+				{Field: "assistances", Message: "assistance not offered", Value: "Guincho"},
+			},
+		}
+		want := "validation error: coverages: coverage not offered (Vendaval); assistances: assistance not offered (Guincho)"
+		if got := err.Error(); got != want {
+			t.Fatalf("Error() = %q, want %q", got, want)
+		}
+	})
 }
 
 type fakeRule struct {
