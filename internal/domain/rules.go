@@ -26,3 +26,17 @@ func (OfferBelongsToProductRule) Check(q Quote, p Product, o Offer) []Violation 
 	}
 	return nil
 }
+
+type CoveragesRule struct{}
+
+func (CoveragesRule) Check(q Quote, p Product, o Offer) []Violation {
+	var violations []Violation
+	for name, amount := range q.Coverages {
+		if limit, ok := o.Coverages[name]; !ok {
+			violations = append(violations, Violation{Field: "coverages." + name, Message: "coverage not offered"})
+		} else if amount > limit {
+			violations = append(violations, Violation{Field: "coverages." + name, Message: "coverage exceeds maximum"})
+		}
+	}
+	return violations
+}

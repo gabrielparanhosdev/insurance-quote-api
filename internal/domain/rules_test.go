@@ -80,3 +80,44 @@ func TestOfferBelongsToProductRule(t *testing.T) {
 		}
 	})
 }
+
+func TestCoveragesRule(t *testing.T) {
+	t.Run("coverages within offer", func(t *testing.T) {
+		q, p, o := validScenario()
+		violations := domain.CoveragesRule{}.Check(q, p, o)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+
+	t.Run("coverage not offered", func(t *testing.T) {
+		q, p, o := validScenario()
+		q.Coverages["Vendaval"] = domain.MoneyFromFloat(1000)
+		violations := domain.CoveragesRule{}.Check(q, p, o)
+
+		if len(violations) != 1 || violations[0].Field != "coverages.Vendaval" || violations[0].Message != "coverage not offered" {
+			t.Fatalf("expected coverages.Vendaval violation, got %v", violations)
+		}
+	})
+
+	t.Run("coverage exceed maximum", func(t *testing.T) {
+		q, p, o := validScenario()
+		q.Coverages["Incêndio"] = domain.MoneyFromFloat(600000)
+		violations := domain.CoveragesRule{}.Check(q, p, o)
+
+		if len(violations) != 1 || violations[0].Field != "coverages.Incêndio" || violations[0].Message != "coverage exceeds maximum" {
+			t.Fatalf("expected coverages.Incêndio violation, got %v", violations)
+		}
+	})
+
+	t.Run("coverage at maximum", func(t *testing.T) {
+		q, p, o := validScenario()
+		q.Coverages["Incêndio"] = domain.MoneyFromFloat(500000)
+		violations := domain.CoveragesRule{}.Check(q, p, o)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+}
