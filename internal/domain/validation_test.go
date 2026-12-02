@@ -39,7 +39,7 @@ type fakeRule struct {
 	violations []domain.Violation
 }
 
-func (f fakeRule) Check(q domain.Quote, p domain.Product, o domain.Offer) []domain.Violation {
+func (f fakeRule) Check(_ domain.Quote, _ domain.Product, _ domain.Offer) []domain.Violation {
 	return f.violations
 }
 

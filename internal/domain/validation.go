@@ -34,13 +34,13 @@ func (e *ValidationError) Error() string {
 }
 
 type QuoteRule interface {
-	Check(q Quote, p Product, o Offer) []Violation
+	Check(quote Quote, product Product, offer Offer) []Violation
 }
 
-func ValidateQuote(q Quote, p Product, o Offer, rules []QuoteRule) error {
+func ValidateQuote(quote Quote, product Product, offer Offer, rules []QuoteRule) error {
 	var violations []Violation
 	for _, rule := range rules {
-		violations = append(violations, rule.Check(q, p, o)...)
+		violations = append(violations, rule.Check(quote, product, offer)...)
 	}
 
 	if len(violations) > 0 {

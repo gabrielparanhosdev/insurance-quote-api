@@ -6,36 +6,36 @@ import (
 
 type ActiveCatalogRule struct{}
 
-func (ActiveCatalogRule) Check(q Quote, p Product, o Offer) []Violation {
+func (ActiveCatalogRule) Check(quote Quote, product Product, offer Offer) []Violation {
 	var violations []Violation
 
-	if !p.Active {
-		violations = append(violations, Violation{Field: "product_id", Message: "product is inactive", Value: q.ProductID})
+	if !product.Active {
+		violations = append(violations, Violation{Field: FieldProductID, Message: MsgProductInactive, Value: quote.ProductID})
 	}
-	if !o.Active {
-		violations = append(violations, Violation{Field: "offer_id", Message: "offer is inactive", Value: q.OfferID})
+	if !offer.Active {
+		violations = append(violations, Violation{Field: FieldOfferID, Message: MsgOfferInactive, Value: quote.OfferID})
 	}
 	return violations
 }
 
 type OfferBelongsToProductRule struct{}
 
-func (OfferBelongsToProductRule) Check(q Quote, p Product, o Offer) []Violation {
-	if o.ProductID != q.ProductID || !slices.Contains(p.Offers, q.OfferID) {
-		return []Violation{{Field: "offer_id", Message: "offer does not belong to product", Value: q.OfferID}}
+func (OfferBelongsToProductRule) Check(quote Quote, product Product, offer Offer) []Violation {
+	if offer.ProductID != quote.ProductID || !slices.Contains(product.Offers, quote.OfferID) {
+		return []Violation{{Field: FieldOfferID, Message: MsgOfferNotInProduct, Value: quote.OfferID}}
 	}
 	return nil
 }
 
 type CoveragesRule struct{}
 
-func (CoveragesRule) Check(q Quote, p Product, o Offer) []Violation {
+func (CoveragesRule) Check(quote Quote, _ Product, offer Offer) []Violation {
 	var violations []Violation
-	for name, amount := range q.Coverages {
-		if limit, ok := o.Coverages[name]; !ok {
-			violations = append(violations, Violation{Field: "coverages", Message: "coverage not offered", Value: name})
+	for name, amount := range quote.Coverages {
+		if limit, ok := offer.Coverages[name]; !ok {
+			violations = append(violations, Violation{Field: FieldCoverages, Message: MsgCoverageNotOffered, Value: name})
 		} else if amount > limit {
-			violations = append(violations, Violation{Field: "coverages", Message: "coverage exceeds maximum", Value: name})
+			violations = append(violations, Violation{Field: FieldCoverages, Message: MsgCoverageExceedsMaximum, Value: name})
 		}
 	}
 	return violations
@@ -43,11 +43,11 @@ func (CoveragesRule) Check(q Quote, p Product, o Offer) []Violation {
 
 type AssistancesRule struct{}
 
-func (AssistancesRule) Check(q Quote, p Product, o Offer) []Violation {
+func (AssistancesRule) Check(quote Quote, _ Product, offer Offer) []Violation {
 	var violations []Violation
-	for _, assistance := range q.Assistances {
-		if !slices.Contains(o.Assistances, assistance) {
-			violations = append(violations, Violation{Field: "assistances", Message: "assistance not offered", Value: assistance})
+	for _, assistance := range quote.Assistances {
+		if !slices.Contains(offer.Assistances, assistance) {
+			violations = append(violations, Violation{Field: FieldAssistances, Message: MsgAssistanceNotOffered, Value: assistance})
 		}
 	}
 	return violations
