@@ -17,13 +17,18 @@ type QuoteCreator interface {
 	Execute(ctx context.Context, quote domain.Quote) (domain.Quote, error)
 }
 
+type QuoteGetter interface {
+	Execute(ctx context.Context, id int64) (domain.Quote, error)
+}
+
 type quoteHandler struct {
 	creator QuoteCreator
+	getter  QuoteGetter
 	logger  *slog.Logger
 }
 
-func newQuoteHandler(creator QuoteCreator, logger *slog.Logger) *quoteHandler {
-	return &quoteHandler{creator: creator, logger: logger}
+func newQuoteHandler(creator QuoteCreator, getter QuoteGetter, logger *slog.Logger) *quoteHandler {
+	return &quoteHandler{creator: creator, getter: getter, logger: logger}
 }
 
 func (h *quoteHandler) create(w http.ResponseWriter, r *http.Request) {
@@ -58,4 +63,25 @@ func (h *quoteHandler) writeCreateError(w http.ResponseWriter, r *http.Request, 
 
 	h.logger.ErrorContext(r.Context(), "create quote failed", "error", err)
 	writeProblem(w, http.StatusInternalServerError, "unexpected error while creating the quote", nil)
+}
+
+func (h *quoteHandler) get(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeProblem(w, http.StatusBadRequest, "quote id must be a positive integer", nil)
+		return
+	}
+
+	quote, err := h.getter.Execute(r.Context(), id)
+	if errors.Is(err, domain.ErrQuoteNotFound) {
+		writeProblem(w, http.StatusNotFound, "quote not found", nil)
+		return
+	}
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "get quote failed", "quote_id", id, "error", err)
+		writeProblem(w, http.StatusInternalServerError, "unexpected error while reading the quote", nil)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, newQuoteResponse(quote))
 }
