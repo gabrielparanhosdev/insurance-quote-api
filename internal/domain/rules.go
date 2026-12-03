@@ -69,3 +69,17 @@ func (PremiumRangeRule) Check(quote Quote, _ Product, offer Offer) []Violation {
 
 	return violations
 }
+
+type CoverageTotalRule struct{}
+
+func (CoverageTotalRule) Check(quote Quote, _ Product, _ Offer) []Violation {
+	var sum Money
+	for _, amount := range quote.Coverages {
+		sum += amount
+	}
+
+	if sum != quote.TotalCoverageAmount {
+		return []Violation{{Field: FieldTotalCoverageAmount, Message: MsgCoverageTotalMismatch, Value: quote.TotalCoverageAmount.String()}}
+	}
+	return nil
+}

@@ -6,6 +6,7 @@ const (
 	FieldCoverages                 = "coverages"
 	FieldAssistances               = "assistances"
 	FieldTotalMonthlyPremiumAmount = "total_monthly_premium_amount"
+	FieldTotalCoverageAmount       = "total_coverage_amount"
 )
 
 const (
@@ -17,4 +18,5 @@ const (
 	MsgAssistanceNotOffered   = "assistance not offered"
 	MsgPremiumBelowMinimum    = "premium below minimum"
 	MsgPremiumAboveMaximum    = "premium above maximum"
+	MsgCoverageTotalMismatch  = "total coverage amount does not match sum of coverages"
 )

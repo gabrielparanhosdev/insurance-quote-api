@@ -226,3 +226,53 @@ func TestPremiumRangeRule(t *testing.T) {
 		}
 	})
 }
+
+func TestCoverageTotalRule(t *testing.T) {
+	t.Run("total matches coverages", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+
+	t.Run("total above sum", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		quote.TotalCoverageAmount = domain.MoneyFromFloat(825000.01)
+		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
+
+		want := []domain.Violation{
+			{Field: domain.FieldTotalCoverageAmount, Message: domain.MsgCoverageTotalMismatch, Value: "825000.01"},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+
+	t.Run("total below sum", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		quote.TotalCoverageAmount = domain.MoneyFromFloat(824999.99)
+		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
+
+		want := []domain.Violation{
+			{Field: domain.FieldTotalCoverageAmount, Message: domain.MsgCoverageTotalMismatch, Value: "824999.99"},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+
+	t.Run("coverage added without updating total", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		quote.Coverages["Roubo"] = domain.MoneyFromFloat(50000)
+		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
+
+		want := []domain.Violation{
+			{Field: domain.FieldTotalCoverageAmount, Message: domain.MsgCoverageTotalMismatch, Value: "825000.00"},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+}
