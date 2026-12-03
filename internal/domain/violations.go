@@ -1,0 +1,22 @@
+package domain
+
+const (
+	FieldProductID                 = "product_id"
+	FieldOfferID                   = "offer_id"
+	FieldCoverages                 = "coverages"
+	FieldAssistances               = "assistances"
+	FieldTotalMonthlyPremiumAmount = "total_monthly_premium_amount"
+	FieldTotalCoverageAmount       = "total_coverage_amount"
+)
+
+const (
+	MsgProductInactive        = "product is inactive"
+	MsgOfferInactive          = "offer is inactive"
+	MsgOfferNotInProduct      = "offer does not belong to product"
+	MsgCoverageNotOffered     = "coverage not offered"
+	MsgCoverageExceedsMaximum = "coverage exceeds maximum"
+	MsgAssistanceNotOffered   = "assistance not offered"
+	MsgPremiumBelowMinimum    = "premium below minimum"
+	MsgPremiumAboveMaximum    = "premium above maximum"
+	MsgCoverageTotalMismatch  = "total coverage amount does not match sum of coverages"
+)

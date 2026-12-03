@@ -61,3 +61,23 @@ func TestMoneySumMatchesExampleTotal(t *testing.T) {
 		t.Fatalf("total = %d, want %d", total, want)
 	}
 }
+
+func TestMoneyString(t *testing.T) {
+	tests := []struct {
+		name  string
+		input domain.Money
+		want  string
+	}{
+		{name: "centavos", input: 7525, want: "75.25"},
+		{name: "valor inteiro", input: 82500000, want: "825000.00"},
+		{name: "zero", input: 0, want: "0.00"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.input.String(); got != tt.want {
+				t.Fatalf("Money(%d).String() = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
