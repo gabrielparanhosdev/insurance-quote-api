@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 
@@ -11,12 +10,8 @@ import (
 
 func loadQuoteRequest(t *testing.T) quoteRequest {
 	t.Helper()
-	payload, err := os.ReadFile("testdata/quote_request.json")
-	if err != nil {
-		t.Fatalf("read payload: %v", err)
-	}
 	var request quoteRequest
-	if err := json.Unmarshal(payload, &request); err != nil {
+	if err := json.Unmarshal(readPayload(t), &request); err != nil {
 		t.Fatalf("unmarshal payload: %v", err)
 	}
 	return request
