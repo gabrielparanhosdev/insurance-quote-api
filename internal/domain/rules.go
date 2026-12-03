@@ -83,3 +83,14 @@ func (CoverageTotalRule) Check(quote Quote, _ Product, _ Offer) []Violation {
 	}
 	return nil
 }
+
+func DefaultQuoteRules() []QuoteRule {
+	return []QuoteRule{
+		ActiveCatalogRule{},
+		OfferBelongsToProductRule{},
+		CoveragesRule{},
+		AssistancesRule{},
+		PremiumRangeRule{},
+		CoverageTotalRule{},
+	}
+}

@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
@@ -128,4 +129,36 @@ func validScenario() (domain.Quote, domain.Product, domain.Offer) {
 	}
 
 	return quote, product, offer
+}
+
+func TestDefaultQuoteRulesAcceptsValidScenario(t *testing.T) {
+	quote, product, offer := validScenario()
+
+	err := domain.ValidateQuote(quote, product, offer, domain.DefaultQuoteRules())
+
+	if err != nil {
+		t.Fatalf("expected nil, got %v", err)
+	}
+}
+
+func TestDefaultQuoteRulesCollectsViolationsFromAllRules(t *testing.T) {
+	quote, product, offer := validScenario()
+	product.Active = false
+	quote.Assistances = append(quote.Assistances, "Guincho")
+	quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(49.99)
+
+	err := domain.ValidateQuote(quote, product, offer, domain.DefaultQuoteRules())
+
+	var vErr *domain.ValidationError
+	if !errors.As(err, &vErr) {
+		t.Fatalf("expected ValidationError, got %v", err)
+	}
+	want := []domain.Violation{
+		{Field: domain.FieldProductID, Message: domain.MsgProductInactive, Value: quote.ProductID},
+		{Field: domain.FieldAssistances, Message: domain.MsgAssistanceNotOffered, Value: "Guincho"},
+		{Field: domain.FieldTotalMonthlyPremiumAmount, Message: domain.MsgPremiumBelowMinimum, Value: "49.99"},
+	}
+	if !slices.Equal(vErr.Violations, want) {
+		t.Fatalf("expected %v, got %v", want, vErr.Violations)
+	}
 }
