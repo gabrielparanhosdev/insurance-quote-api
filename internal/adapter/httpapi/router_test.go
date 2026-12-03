@@ -1,31 +1,50 @@
 package httpapi
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
 
-func TestHealth(t *testing.T) {
+func newTestRouter(t *testing.T) http.Handler {
+	t.Helper()
+	quote := loadQuoteRequest(t).toDomain()
+	quote.ID = 22345
+	getter := &fakeGetter{quotes: map[int64]domain.Quote{22345: quote}}
+	return NewRouter(&fakeCreator{}, getter, discardLogger())
+}
+
+func TestRouter(t *testing.T) {
 	tests := []struct {
 		name       string
 		method     string
+		path       string
+		body       []byte
 		wantStatus int
 	}{
-		{name: "GET responde 200", method: http.MethodGet, wantStatus: http.StatusOK},
-		{name: "POST não é permitido", method: http.MethodPost, wantStatus: http.StatusMethodNotAllowed},
+		{name: "health", method: http.MethodGet, path: "/health", wantStatus: http.StatusOK},
+		{name: "health rejects post", method: http.MethodPost, path: "/health", wantStatus: http.StatusMethodNotAllowed},
+		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), wantStatus: http.StatusCreated},
+		{name: "get quote", method: http.MethodGet, path: "/quotes/22345", wantStatus: http.StatusOK},
+		{name: "get quote with invalid id", method: http.MethodGet, path: "/quotes/abc", wantStatus: http.StatusBadRequest},
+		{name: "list quotes not supported", method: http.MethodGet, path: "/quotes", wantStatus: http.StatusMethodNotAllowed},
+		{name: "delete quote not supported", method: http.MethodDelete, path: "/quotes/22345", wantStatus: http.StatusMethodNotAllowed},
+		{name: "unknown path", method: http.MethodGet, path: "/policies", wantStatus: http.StatusNotFound},
 	}
 
-	router := NewRouter()
+	router := newTestRouter(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(tt.method, "/health", nil)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
 
-			router.ServeHTTP(rec, req)
+			router.ServeHTTP(recorder, request)
 
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
+			if recorder.Code != tt.wantStatus {
+				t.Fatalf("%s %s = %d, want %d", tt.method, tt.path, recorder.Code, tt.wantStatus)
 			}
 		})
 	}
