@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/memory"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 )
 
 func main() {
@@ -28,9 +30,16 @@ func run(logger *slog.Logger) error {
 		port = "8080"
 	}
 
+	catalog := memory.SeedCatalog()
+	repository := memory.NewQuoteRepository()
+	publisher := memory.NewLogPublisher(logger)
+
+	createQuote := application.NewCreateQuote(catalog, repository, publisher)
+	getQuote := application.NewGetQuote(repository)
+
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(),
+		Handler:           httpapi.NewRouter(createQuote, getQuote, logger),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
