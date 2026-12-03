@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain/domaintest"
 )
 
 func TestActiveCatalogRule(t *testing.T) {
 	t.Run("active product and offer", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		violations := domain.ActiveCatalogRule{}.Check(quote, product, offer)
 
 		if len(violations) != 0 {
@@ -18,7 +19,7 @@ func TestActiveCatalogRule(t *testing.T) {
 	})
 
 	t.Run("inactive product", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		product.Active = false
 		violations := domain.ActiveCatalogRule{}.Check(quote, product, offer)
 
@@ -31,7 +32,7 @@ func TestActiveCatalogRule(t *testing.T) {
 	})
 
 	t.Run("inactive offer", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		offer.Active = false
 		violations := domain.ActiveCatalogRule{}.Check(quote, product, offer)
 
@@ -44,7 +45,7 @@ func TestActiveCatalogRule(t *testing.T) {
 	})
 
 	t.Run("both inactive", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		product.Active = false
 		offer.Active = false
 		violations := domain.ActiveCatalogRule{}.Check(quote, product, offer)
@@ -61,7 +62,7 @@ func TestActiveCatalogRule(t *testing.T) {
 
 func TestOfferBelongsToProductRule(t *testing.T) {
 	t.Run("offer belongs to product", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		violations := domain.OfferBelongsToProductRule{}.Check(quote, product, offer)
 
 		if len(violations) != 0 {
@@ -70,7 +71,7 @@ func TestOfferBelongsToProductRule(t *testing.T) {
 	})
 
 	t.Run("offer points to another product", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		offer.ProductID = "another_product"
 		violations := domain.OfferBelongsToProductRule{}.Check(quote, product, offer)
 
@@ -83,7 +84,7 @@ func TestOfferBelongsToProductRule(t *testing.T) {
 	})
 
 	t.Run("product does not list the offer", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		product.Offers = []string{"another_offer"}
 		violations := domain.OfferBelongsToProductRule{}.Check(quote, product, offer)
 
@@ -98,7 +99,7 @@ func TestOfferBelongsToProductRule(t *testing.T) {
 
 func TestCoveragesRule(t *testing.T) {
 	t.Run("coverages within offer", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		violations := domain.CoveragesRule{}.Check(quote, product, offer)
 
 		if len(violations) != 0 {
@@ -107,7 +108,7 @@ func TestCoveragesRule(t *testing.T) {
 	})
 
 	t.Run("coverage not offered", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.Coverages["Vendaval"] = domain.MoneyFromFloat(1000)
 		violations := domain.CoveragesRule{}.Check(quote, product, offer)
 
@@ -120,7 +121,7 @@ func TestCoveragesRule(t *testing.T) {
 	})
 
 	t.Run("coverage exceed maximum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.Coverages["Incêndio"] = domain.MoneyFromFloat(600000)
 		violations := domain.CoveragesRule{}.Check(quote, product, offer)
 
@@ -133,7 +134,7 @@ func TestCoveragesRule(t *testing.T) {
 	})
 
 	t.Run("coverage at maximum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.Coverages["Incêndio"] = domain.MoneyFromFloat(500000)
 		violations := domain.CoveragesRule{}.Check(quote, product, offer)
 
@@ -145,7 +146,7 @@ func TestCoveragesRule(t *testing.T) {
 
 func TestAssistancesRule(t *testing.T) {
 	t.Run("assistances within offer", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		violations := domain.AssistancesRule{}.Check(quote, product, offer)
 
 		if len(violations) != 0 {
@@ -154,7 +155,7 @@ func TestAssistancesRule(t *testing.T) {
 	})
 
 	t.Run("assistance not offered", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.Assistances = append(quote.Assistances, "Assistência Médica")
 		violations := domain.AssistancesRule{}.Check(quote, product, offer)
 
@@ -170,7 +171,7 @@ func TestAssistancesRule(t *testing.T) {
 
 func TestPremiumRangeRule(t *testing.T) {
 	t.Run("premium within range", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
 
 		if len(violations) != 0 {
@@ -179,7 +180,7 @@ func TestPremiumRangeRule(t *testing.T) {
 	})
 
 	t.Run("premium below minimum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(49.99)
 		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
 
@@ -193,7 +194,7 @@ func TestPremiumRangeRule(t *testing.T) {
 	})
 
 	t.Run("premium above maximum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(100.75)
 		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
 
@@ -207,7 +208,7 @@ func TestPremiumRangeRule(t *testing.T) {
 	})
 
 	t.Run("premium at minimum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(50.00)
 		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
 
@@ -217,7 +218,7 @@ func TestPremiumRangeRule(t *testing.T) {
 	})
 
 	t.Run("premium at maximum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(100.74)
 		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
 
@@ -229,7 +230,7 @@ func TestPremiumRangeRule(t *testing.T) {
 
 func TestCoverageTotalRule(t *testing.T) {
 	t.Run("total matches coverages", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
 
 		if len(violations) != 0 {
@@ -238,7 +239,7 @@ func TestCoverageTotalRule(t *testing.T) {
 	})
 
 	t.Run("total above sum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.TotalCoverageAmount = domain.MoneyFromFloat(825000.01)
 		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
 
@@ -251,7 +252,7 @@ func TestCoverageTotalRule(t *testing.T) {
 	})
 
 	t.Run("total below sum", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.TotalCoverageAmount = domain.MoneyFromFloat(824999.99)
 		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
 
@@ -264,7 +265,7 @@ func TestCoverageTotalRule(t *testing.T) {
 	})
 
 	t.Run("coverage added without updating total", func(t *testing.T) {
-		quote, product, offer := validScenario()
+		quote, product, offer := domaintest.ValidScenario()
 		quote.Coverages["Roubo"] = domain.MoneyFromFloat(50000)
 		violations := domain.CoverageTotalRule{}.Check(quote, product, offer)
 
