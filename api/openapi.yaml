@@ -1,0 +1,291 @@
+openapi: 3.0.3
+info:
+  title: Insurance Quote API
+  version: 1.0.0
+  description: >-
+    Receives insurance quotes, validates them against the product catalog,
+    stores them and notifies the policy service. When a policy is issued,
+    the quote is updated with the policy id.
+servers:
+  - url: /
+tags:
+  - name: quotes
+  - name: health
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Liveness check
+      responses:
+        "200":
+          description: The API is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+  /quotes:
+    post:
+      tags: [quotes]
+      operationId: createQuote
+      summary: Create a quote
+      description: >-
+        Validates the quote against the catalog product and offer, stores it
+        and publishes the quote.received event. All rule violations are
+        returned at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuoteRequest"
+            examples:
+              home:
+                $ref: "#/components/examples/QuoteRequest"
+      responses:
+        "201":
+          description: Quote created
+          headers:
+            Location:
+              description: Path of the created quote
+              schema:
+                type: string
+                example: /quotes/22345
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /quotes/{id}:
+    get:
+      tags: [quotes]
+      operationId: getQuote
+      summary: Get a quote by id
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 22345
+      responses:
+        "200":
+          description: The quote, with the policy id once it is issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+components:
+  schemas:
+    Customer:
+      type: object
+      required: [document_number, name, type, gender, date_of_birth, email, phone_number]
+      properties:
+        document_number:
+          type: string
+          example: "36205578900"
+        name:
+          type: string
+          example: John Wick
+        type:
+          type: string
+          example: NATURAL
+        gender:
+          type: string
+          example: MALE
+        date_of_birth:
+          type: string
+          format: date
+          example: "1973-05-02"
+        email:
+          type: string
+          format: email
+          example: johnwick@gmail.com
+        phone_number:
+          type: integer
+          format: int64
+          example: 11950503030
+    QuoteRequest:
+      type: object
+      required:
+        - product_id
+        - offer_id
+        - category
+        - total_monthly_premium_amount
+        - total_coverage_amount
+        - coverages
+        - assistances
+        - customer
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        offer_id:
+          type: string
+          format: uuid
+        category:
+          type: string
+          example: HOME
+        total_monthly_premium_amount:
+          type: number
+          format: double
+          description: Must be between the offer minimum and maximum
+          example: 75.25
+        total_coverage_amount:
+          type: number
+          format: double
+          description: Must be the sum of all coverages
+          example: 825000.00
+        coverages:
+          type: object
+          description: Coverage name to amount. Each must exist in the offer and stay within its maximum
+          additionalProperties:
+            type: number
+            format: double
+        assistances:
+          type: array
+          description: Each must exist in the offer
+          items:
+            type: string
+        customer:
+          $ref: "#/components/schemas/Customer"
+    Quote:
+      allOf:
+        - $ref: "#/components/schemas/QuoteRequest"
+        - type: object
+          required: [id, insurance_policy_id, created_at, updated_at]
+          properties:
+            id:
+              type: integer
+              format: int64
+              example: 22345
+            insurance_policy_id:
+              type: integer
+              format: int64
+              nullable: true
+              description: Null until the policy service issues the policy
+              example: 756969
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+          example: Not Found
+        status:
+          type: integer
+          example: 404
+        detail:
+          type: string
+          example: quote not found
+    Violation:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          example: total_monthly_premium_amount
+        message:
+          type: string
+          example: premium below minimum
+        value:
+          type: string
+          description: The rejected value, when there is one
+          example: "49.99"
+    ValidationProblem:
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          required: [violations]
+          properties:
+            violations:
+              type: array
+              items:
+                $ref: "#/components/schemas/Violation"
+  responses:
+    BadRequest:
+      description: Malformed body or invalid id
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: Quote not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnprocessableEntity:
+      description: The quote breaks one or more catalog rules
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ValidationProblem"
+          example:
+            type: about:blank
+            title: Unprocessable Entity
+            status: 422
+            detail: quote does not match the catalog offer
+            violations:
+              - field: assistances
+                message: assistance not offered
+                value: Guincho
+              - field: total_monthly_premium_amount
+                message: premium below minimum
+                value: "49.99"
+    InternalServerError:
+      description: Unexpected failure. Details are logged, not returned
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  examples:
+    QuoteRequest:
+      summary: Home insurance quote from the challenge
+      value:
+        product_id: 1b2da7cc-b367-4196-8a78-9cfeec21f587
+        offer_id: adc56d77-348c-4bf0-908f-22d402ee715c
+        category: HOME
+        total_monthly_premium_amount: 75.25
+        total_coverage_amount: 825000.00
+        coverages:
+          Incêndio: 250000.00
+          Desastres naturais: 500000.00
+          Responsabiliadade civil: 75000.00
+        assistances: [Encanador, Eletricista, Chaveiro 24h]
+        customer:
+          document_number: "36205578900"
+          name: John Wick
+          type: NATURAL
+          gender: MALE
+          date_of_birth: "1973-05-02"
+          email: johnwick@gmail.com
+          phone_number: 11950503030
