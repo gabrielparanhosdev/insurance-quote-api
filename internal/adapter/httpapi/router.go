@@ -1,17 +1,19 @@
 package httpapi
 
 import (
+	"io/fs"
 	"log/slog"
 	"net/http"
 )
 
-func NewRouter(creator QuoteCreator, getter QuoteGetter, logger *slog.Logger) http.Handler {
+func NewRouter(creator QuoteCreator, getter QuoteGetter, docs fs.FS, logger *slog.Logger) http.Handler {
 	quotes := newQuoteHandler(creator, getter, logger)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", health)
 	mux.HandleFunc("POST /quotes", quotes.create)
 	mux.HandleFunc("GET /quotes/{id}", quotes.get)
+	mux.Handle("GET /docs/", docsHandler(docs))
 	return mux
 }
 

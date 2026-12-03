@@ -99,7 +99,7 @@ func TestContract(t *testing.T) {
 			if getter == nil {
 				getter = &fakeGetter{quotes: map[int64]domain.Quote{storedQuote.ID: storedQuote}}
 			}
-			api := NewRouter(creator, getter, discardLogger())
+			api := NewRouter(creator, getter, testDocs, discardLogger())
 
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
 			if tt.body != nil {

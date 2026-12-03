@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -25,9 +27,11 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
+	port := envOrDefault("PORT", "8080")
+
+	docs := os.DirFS(envOrDefault("API_DOCS_DIR", "api"))
+	if _, err := fs.Stat(docs, "openapi.yaml"); err != nil {
+		return fmt.Errorf("api docs: %w", err)
 	}
 
 	catalog := memory.SeedCatalog()
@@ -39,7 +43,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(createQuote, getQuote, logger),
+		Handler:           httpapi.NewRouter(createQuote, getQuote, docs, logger),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -65,4 +69,11 @@ func run(logger *slog.Logger) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }
