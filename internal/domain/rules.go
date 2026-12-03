@@ -52,3 +52,20 @@ func (AssistancesRule) Check(quote Quote, _ Product, offer Offer) []Violation {
 	}
 	return violations
 }
+
+type PremiumRangeRule struct{}
+
+func (PremiumRangeRule) Check(quote Quote, _ Product, offer Offer) []Violation {
+	var violations []Violation
+	premium := quote.TotalMonthlyPremiumAmount
+	limits := offer.MonthlyPremiumAmount
+
+	if premium < limits.Min {
+		violations = append(violations, Violation{Field: FieldTotalMonthlyPremiumAmount, Message: MsgPremiumBelowMinimum, Value: premium.String()})
+	}
+	if premium > limits.Max {
+		violations = append(violations, Violation{Field: FieldTotalMonthlyPremiumAmount, Message: MsgPremiumAboveMaximum, Value: premium.String()})
+	}
+
+	return violations
+}

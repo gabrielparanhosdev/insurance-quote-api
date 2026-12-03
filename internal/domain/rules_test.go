@@ -161,8 +161,68 @@ func TestAssistancesRule(t *testing.T) {
 		want := []domain.Violation{
 			{Field: domain.FieldAssistances, Message: domain.MsgAssistanceNotOffered, Value: "Assistência Médica"},
 		}
+
 		if !slices.Equal(violations, want) {
 			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+}
+
+func TestPremiumRangeRule(t *testing.T) {
+	t.Run("premium within range", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+
+	t.Run("premium below minimum", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(49.99)
+		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
+
+		want := []domain.Violation{
+			{Field: domain.FieldTotalMonthlyPremiumAmount, Message: domain.MsgPremiumBelowMinimum, Value: "49.99"},
+		}
+
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+
+	t.Run("premium above maximum", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(100.75)
+		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
+
+		want := []domain.Violation{
+			{Field: domain.FieldTotalMonthlyPremiumAmount, Message: domain.MsgPremiumAboveMaximum, Value: "100.75"},
+		}
+
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+
+	t.Run("premium at minimum", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(50.00)
+		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+
+	t.Run("premium at maximum", func(t *testing.T) {
+		quote, product, offer := validScenario()
+		quote.TotalMonthlyPremiumAmount = domain.MoneyFromFloat(100.74)
+		violations := domain.PremiumRangeRule{}.Check(quote, product, offer)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
 		}
 	})
 }

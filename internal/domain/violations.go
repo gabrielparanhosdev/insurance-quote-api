@@ -1,10 +1,11 @@
 package domain
 
 const (
-	FieldProductID   = "product_id"
-	FieldOfferID     = "offer_id"
-	FieldCoverages   = "coverages"
-	FieldAssistances = "assistances"
+	FieldProductID                 = "product_id"
+	FieldOfferID                   = "offer_id"
+	FieldCoverages                 = "coverages"
+	FieldAssistances               = "assistances"
+	FieldTotalMonthlyPremiumAmount = "total_monthly_premium_amount"
 )
 
 const (
@@ -14,4 +15,6 @@ const (
 	MsgCoverageNotOffered     = "coverage not offered"
 	MsgCoverageExceedsMaximum = "coverage exceeds maximum"
 	MsgAssistanceNotOffered   = "assistance not offered"
+	MsgPremiumBelowMinimum    = "premium below minimum"
+	MsgPremiumAboveMaximum    = "premium above maximum"
 )
