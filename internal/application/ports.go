@@ -13,6 +13,7 @@ type Catalog interface {
 
 type QuoteRepository interface {
 	Save(ctx context.Context, quote domain.Quote) (domain.Quote, error)
+	FindByID(ctx context.Context, id int64) (domain.Quote, error)
 }
 
 type EventPublisher interface {
