@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,6 +57,22 @@ func TestRouter(t *testing.T) {
 				t.Fatalf("%s %s = %d, want %d", tt.method, tt.path, recorder.Code, tt.wantStatus)
 			}
 		})
+	}
+}
+
+func TestHealth(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestRouter(t).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+	if got := recorder.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("expected application/json, got %q", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(body) != 1 || body["status"] != "ok" {
+		t.Fatalf(`expected {"status":"ok"}, got %v`, body)
 	}
 }
 

@@ -6,6 +6,10 @@ import (
 	"net/http"
 )
 
+type healthResponse struct {
+	Status string `json:"status"`
+}
+
 func NewRouter(creator QuoteCreator, getter QuoteGetter, docs fs.FS, logger *slog.Logger) http.Handler {
 	quotes := newQuoteHandler(creator, getter, logger)
 
@@ -18,6 +22,5 @@ func NewRouter(creator QuoteCreator, getter QuoteGetter, docs fs.FS, logger *slo
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"status":"ok"}`))
+	writeJSON(w, http.StatusOK, healthResponse{Status: "ok"})
 }
