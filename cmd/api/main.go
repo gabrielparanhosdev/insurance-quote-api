@@ -15,6 +15,12 @@ import (
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/memory"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/config"
+)
+
+const (
+	readHeaderTimeout = 5 * time.Second
+	shutdownTimeout   = 10 * time.Second
 )
 
 func main() {
@@ -27,13 +33,34 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
-	port := envOrDefault("PORT", "8080")
+	cfg := config.Load()
 
-	docs := os.DirFS(envOrDefault("API_DOCS_DIR", "api"))
-	if _, err := fs.Stat(docs, "openapi.yaml"); err != nil {
-		return fmt.Errorf("api docs: %w", err)
+	docs, err := openDocs(cfg.DocsDir)
+	if err != nil {
+		return err
 	}
 
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           newHandler(docs, logger),
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	return serve(ctx, srv, logger)
+}
+
+func openDocs(dir string) (fs.FS, error) {
+	docs := os.DirFS(dir)
+	if _, err := fs.Stat(docs, "openapi.yaml"); err != nil {
+		return nil, fmt.Errorf("api docs: %w", err)
+	}
+	return docs, nil
+}
+
+func newHandler(docs fs.FS, logger *slog.Logger) http.Handler {
 	catalog := memory.SeedCatalog()
 	repository := memory.NewQuoteRepository()
 	publisher := memory.NewLogPublisher(logger)
@@ -41,15 +68,10 @@ func run(logger *slog.Logger) error {
 	createQuote := application.NewCreateQuote(catalog, repository, publisher)
 	getQuote := application.NewGetQuote(repository)
 
-	srv := &http.Server{
-		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(createQuote, getQuote, docs, logger),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	return httpapi.NewRouter(createQuote, getQuote, docs, logger)
+}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("server listening", "addr", srv.Addr)
@@ -66,14 +88,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
-}
-
-func envOrDefault(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
 }
