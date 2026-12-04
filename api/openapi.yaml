@@ -206,6 +206,10 @@ components:
         detail:
           type: string
           example: quote not found
+        violations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Violation"
     Violation:
       type: object
       required: [field, message]
@@ -225,18 +229,23 @@ components:
         - $ref: "#/components/schemas/Problem"
         - type: object
           required: [violations]
-          properties:
-            violations:
-              type: array
-              items:
-                $ref: "#/components/schemas/Violation"
   responses:
     BadRequest:
-      description: Malformed body or invalid id
+      description: Malformed body, missing required fields or invalid id
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: request body has missing or invalid fields
+            violations:
+              - field: offer_id
+                message: is required
+              - field: customer.email
+                message: is required
     NotFound:
       description: Quote not found
       content:

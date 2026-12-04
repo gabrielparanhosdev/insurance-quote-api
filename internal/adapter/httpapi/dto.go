@@ -7,24 +7,24 @@ import (
 )
 
 type customerDTO struct {
-	DocumentNumber string `json:"document_number"`
-	Name           string `json:"name"`
-	Type           string `json:"type"`
-	Gender         string `json:"gender"`
-	DateOfBirth    string `json:"date_of_birth"`
-	Email          string `json:"email"`
-	PhoneNumber    int64  `json:"phone_number"`
+	DocumentNumber string `json:"document_number" validate:"required"`
+	Name           string `json:"name" validate:"required"`
+	Type           string `json:"type" validate:"required"`
+	Gender         string `json:"gender" validate:"required"`
+	DateOfBirth    string `json:"date_of_birth" validate:"required"`
+	Email          string `json:"email" validate:"required"`
+	PhoneNumber    int64  `json:"phone_number" validate:"required"`
 }
 
 type quoteRequest struct {
-	ProductID                 string             `json:"product_id"`
-	OfferID                   string             `json:"offer_id"`
-	Category                  string             `json:"category"`
-	TotalMonthlyPremiumAmount float64            `json:"total_monthly_premium_amount"`
-	TotalCoverageAmount       float64            `json:"total_coverage_amount"`
-	Coverages                 map[string]float64 `json:"coverages"`
-	Assistances               []string           `json:"assistances"`
-	Customer                  customerDTO        `json:"customer"`
+	ProductID                 string             `json:"product_id" validate:"required"`
+	OfferID                   string             `json:"offer_id" validate:"required"`
+	Category                  string             `json:"category" validate:"required"`
+	TotalMonthlyPremiumAmount *float64           `json:"total_monthly_premium_amount" validate:"required"`
+	TotalCoverageAmount       *float64           `json:"total_coverage_amount" validate:"required"`
+	Coverages                 map[string]float64 `json:"coverages" validate:"required"`
+	Assistances               []string           `json:"assistances" validate:"required"`
+	Customer                  customerDTO        `json:"customer" validate:"required"`
 }
 
 type quoteResponse struct {
@@ -52,8 +52,8 @@ func (r quoteRequest) toDomain() domain.Quote {
 		ProductID:                 r.ProductID,
 		OfferID:                   r.OfferID,
 		Category:                  domain.Category(r.Category),
-		TotalMonthlyPremiumAmount: domain.MoneyFromFloat(r.TotalMonthlyPremiumAmount),
-		TotalCoverageAmount:       domain.MoneyFromFloat(r.TotalCoverageAmount),
+		TotalMonthlyPremiumAmount: domain.MoneyFromFloat(*r.TotalMonthlyPremiumAmount),
+		TotalCoverageAmount:       domain.MoneyFromFloat(*r.TotalCoverageAmount),
 		Coverages:                 coverages,
 		Assistances:               r.Assistances,
 		Customer:                  domain.Customer(r.Customer),

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,6 +61,44 @@ func readPayload(t *testing.T) []byte {
 		t.Fatalf("read payload: %v", err)
 	}
 	return payload
+}
+
+func decodePayload(t *testing.T) map[string]any {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal(readPayload(t), &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	return payload
+}
+
+func encodePayload(t *testing.T, payload map[string]any) []byte {
+	t.Helper()
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("encode payload: %v", err)
+	}
+	return body
+}
+
+func payloadWithout(t *testing.T, fields ...string) []byte {
+	t.Helper()
+	payload := decodePayload(t)
+	for _, field := range fields {
+		if nested, ok := strings.CutPrefix(field, "customer."); ok {
+			delete(payload["customer"].(map[string]any), nested)
+			continue
+		}
+		delete(payload, field)
+	}
+	return encodePayload(t, payload)
+}
+
+func payloadWith(t *testing.T, field string, value any) []byte {
+	t.Helper()
+	payload := decodePayload(t)
+	payload[field] = value
+	return encodePayload(t, payload)
 }
 
 func postQuote(t *testing.T, creator *fakeCreator, body []byte) *httptest.ResponseRecorder {
@@ -124,6 +163,43 @@ func TestCreateQuoteHandler(t *testing.T) {
 		}
 		if len(creator.received) != 0 {
 			t.Fatalf("expected use case not called, got %v", creator.received)
+		}
+	})
+
+	t.Run("missing required fields", func(t *testing.T) {
+		creator := &fakeCreator{}
+		body := payloadWithout(t, "offer_id", "total_monthly_premium_amount", "customer.email")
+
+		recorder := postQuote(t, creator, body)
+
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", recorder.Code, recorder.Body)
+		}
+		problem := decodeProblem(t, recorder)
+		want := []violationDTO{
+			{Field: "offer_id", Message: msgRequired},
+			{Field: "total_monthly_premium_amount", Message: msgRequired},
+			{Field: "customer.email", Message: msgRequired},
+		}
+		if !slices.Equal(problem.Violations, want) {
+			t.Fatalf("expected %v, got %v", want, problem.Violations)
+		}
+		if len(creator.received) != 0 {
+			t.Fatalf("expected use case not called, got %v", creator.received)
+		}
+	})
+
+	t.Run("zero amount is present, not missing", func(t *testing.T) {
+		creator := &fakeCreator{}
+		body := payloadWith(t, "total_monthly_premium_amount", 0)
+
+		recorder := postQuote(t, creator, body)
+
+		if recorder.Code != http.StatusCreated {
+			t.Fatalf("expected 201, got %d: %s", recorder.Code, recorder.Body)
+		}
+		if len(creator.received) != 1 || creator.received[0].TotalMonthlyPremiumAmount != 0 {
+			t.Fatalf("expected use case to receive premium 0, got %v", creator.received)
 		}
 	})
 
