@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
@@ -19,11 +20,17 @@ func NewCreateQuote(catalog Catalog, repository QuoteRepository, publisher Event
 
 func (uc *CreateQuote) Execute(ctx context.Context, quote domain.Quote) (domain.Quote, error) {
 	product, err := uc.catalog.GetProduct(ctx, quote.ProductID)
+	if errors.Is(err, domain.ErrProductNotFound) {
+		return domain.Quote{}, notFoundViolation(domain.FieldProductID, domain.MsgProductNotFound, quote.ProductID)
+	}
 	if err != nil {
 		return domain.Quote{}, fmt.Errorf("get product: %w", err)
 	}
 
 	offer, err := uc.catalog.GetOffer(ctx, quote.OfferID)
+	if errors.Is(err, domain.ErrOfferNotFound) {
+		return domain.Quote{}, notFoundViolation(domain.FieldOfferID, domain.MsgOfferNotFound, quote.OfferID)
+	}
 	if err != nil {
 		return domain.Quote{}, fmt.Errorf("get offer: %w", err)
 	}
@@ -42,4 +49,8 @@ func (uc *CreateQuote) Execute(ctx context.Context, quote domain.Quote) (domain.
 	}
 
 	return saved, nil
+}
+
+func notFoundViolation(field, message, value string) error {
+	return &domain.ValidationError{Violations: []domain.Violation{{Field: field, Message: message, Value: value}}}
 }

@@ -10,6 +10,8 @@ const (
 )
 
 const (
+	MsgProductNotFound        = "product not found"
+	MsgOfferNotFound          = "offer not found"
 	MsgProductInactive        = "product is inactive"
 	MsgOfferInactive          = "offer is inactive"
 	MsgOfferNotInProduct      = "offer does not belong to product"
