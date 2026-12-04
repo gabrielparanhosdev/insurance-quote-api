@@ -28,6 +28,22 @@ func (OfferBelongsToProductRule) Check(quote Quote, product Product, offer Offer
 	return nil
 }
 
+type CoverageAmountRule struct{}
+
+func (CoverageAmountRule) Check(quote Quote, _ Product, _ Offer) []Violation {
+	if len(quote.Coverages) == 0 {
+		return []Violation{{Field: FieldCoverages, Message: MsgCoverageRequired}}
+	}
+
+	var violations []Violation
+	for _, name := range slices.Sorted(maps.Keys(quote.Coverages)) {
+		if quote.Coverages[name] <= 0 {
+			violations = append(violations, Violation{Field: FieldCoverages, Message: MsgCoverageAmountNotPositive, Value: name})
+		}
+	}
+	return violations
+}
+
 type CoveragesRule struct{}
 
 func (CoveragesRule) Check(quote Quote, _ Product, offer Offer) []Violation {
@@ -90,6 +106,7 @@ func DefaultQuoteRules() []QuoteRule {
 	return []QuoteRule{
 		ActiveCatalogRule{},
 		OfferBelongsToProductRule{},
+		CoverageAmountRule{},
 		CoveragesRule{},
 		AssistancesRule{},
 		PremiumRangeRule{},
