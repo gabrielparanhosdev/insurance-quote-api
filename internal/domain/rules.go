@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"maps"
 	"slices"
 )
 
@@ -31,7 +32,8 @@ type CoveragesRule struct{}
 
 func (CoveragesRule) Check(quote Quote, _ Product, offer Offer) []Violation {
 	var violations []Violation
-	for name, amount := range quote.Coverages {
+	for _, name := range slices.Sorted(maps.Keys(quote.Coverages)) {
+		amount := quote.Coverages[name]
 		if limit, ok := offer.Coverages[name]; !ok {
 			violations = append(violations, Violation{Field: FieldCoverages, Message: MsgCoverageNotOffered, Value: name})
 		} else if amount > limit {

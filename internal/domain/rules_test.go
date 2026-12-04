@@ -142,6 +142,25 @@ func TestCoveragesRule(t *testing.T) {
 			t.Fatalf("expected no violations, got %v", violations)
 		}
 	})
+
+	t.Run("violations sorted by coverage name", func(t *testing.T) {
+		quote, product, offer := domaintest.ValidScenario()
+		quote.Coverages["Vendaval"] = domain.MoneyFromFloat(1000)
+		quote.Coverages["Alagamento"] = domain.MoneyFromFloat(1000)
+		quote.Coverages["Incêndio"] = domain.MoneyFromFloat(600000)
+
+		want := []domain.Violation{
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageNotOffered, Value: "Alagamento"},
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageExceedsMaximum, Value: "Incêndio"},
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageNotOffered, Value: "Vendaval"},
+		}
+		for range 20 {
+			violations := domain.CoveragesRule{}.Check(quote, product, offer)
+			if !slices.Equal(violations, want) {
+				t.Fatalf("expected %v, got %v", want, violations)
+			}
+		}
+	})
 }
 
 func TestAssistancesRule(t *testing.T) {
