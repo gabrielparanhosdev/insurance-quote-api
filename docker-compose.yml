@@ -1,0 +1,9 @@
+name: insurance-quote-api
+
+services:
+  catalog:
+    image: wiremock/wiremock:3.13.2
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./mocks/catalog:/home/wiremock

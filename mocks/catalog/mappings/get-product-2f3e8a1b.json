@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "/products/2f3e8a1b-6c4d-4e5f-9a7b-1c2d3e4f5a6b"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "bodyFileName": "products/2f3e8a1b-6c4d-4e5f-9a7b-1c2d3e4f5a6b.json"
+  }
+}
