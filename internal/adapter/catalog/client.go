@@ -13,7 +13,10 @@ import (
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
 
-const maxResponseBytes = 1 << 20
+const (
+	maxResponseBytes = 1 << 20
+	maxDrainBytes    = 64 << 10
+)
 
 var errNotFound = errors.New("resource not found")
 
@@ -61,7 +64,7 @@ func (c *Client) get(ctx context.Context, path string, target any) error {
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer closeBody(response.Body)
 
 	switch response.StatusCode {
 	case http.StatusOK:
@@ -74,4 +77,9 @@ func (c *Client) get(ctx context.Context, path string, target any) error {
 	default:
 		return fmt.Errorf("unexpected status %d", response.StatusCode)
 	}
+}
+
+func closeBody(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxDrainBytes))
+	_ = body.Close()
 }

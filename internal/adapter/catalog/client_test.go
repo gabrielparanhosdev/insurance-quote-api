@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +40,11 @@ func projectRoot(t *testing.T) string {
 
 func newMockServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return newServer(t, newMockHandler(t))
+}
+
+func newMockHandler(t *testing.T) http.Handler {
+	t.Helper()
 	files := os.DirFS(filepath.Join(projectRoot(t), "mocks", "catalog", "__files"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +56,7 @@ func newMockServer(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	})
-	return newServer(t, mux)
+	return mux
 }
 
 func newServer(t *testing.T, handler http.Handler) *httptest.Server {
@@ -187,4 +194,35 @@ func getProduct(client *catalog.Client) error {
 func getOffer(client *catalog.Client) error {
 	_, err := client.GetOffer(context.Background(), "adc56d77-348c-4bf0-908f-22d402ee715c")
 	return err
+}
+
+func TestClientReusesConnections(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		id   string
+	}{
+		{name: "after success", id: "1b2da7cc-b367-4196-8a78-9cfeec21f587"},
+		{name: "after not found", id: "00000000-0000-0000-0000-000000000000"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var connections atomic.Int32
+			server := httptest.NewUnstartedServer(newMockHandler(t))
+			server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+				if state == http.StateNew {
+					connections.Add(1)
+				}
+			}
+			server.Start()
+			t.Cleanup(server.Close)
+			client := newClient(server)
+
+			for range 5 {
+				_, _ = client.GetProduct(context.Background(), tt.id)
+			}
+
+			if got := connections.Load(); got != 1 {
+				t.Fatalf("expected 1 connection for 5 sequential requests, got %d", got)
+			}
+		})
+	}
 }
