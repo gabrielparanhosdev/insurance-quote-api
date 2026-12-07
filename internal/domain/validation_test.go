@@ -116,3 +116,22 @@ func TestDefaultQuoteRulesCollectsViolationsFromAllRules(t *testing.T) {
 		t.Fatalf("expected %v, got %v", want, vErr.Violations)
 	}
 }
+
+func TestDefaultQuoteRulesRejectsQuoteWithoutCoverages(t *testing.T) {
+	quote, product, offer := domaintest.ValidScenario()
+	quote.Coverages = nil
+	quote.TotalCoverageAmount = 0
+
+	err := domain.ValidateQuote(quote, product, offer, domain.DefaultQuoteRules())
+
+	var vErr *domain.ValidationError
+	if !errors.As(err, &vErr) {
+		t.Fatalf("expected ValidationError, got %v", err)
+	}
+	want := []domain.Violation{
+		{Field: domain.FieldCoverages, Message: domain.MsgCoverageRequired},
+	}
+	if !slices.Equal(vErr.Violations, want) {
+		t.Fatalf("expected %v, got %v", want, vErr.Violations)
+	}
+}

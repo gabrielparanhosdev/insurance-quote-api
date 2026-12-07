@@ -3,6 +3,8 @@ package application_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
@@ -78,6 +80,32 @@ func TestCreateQuoteFailures(t *testing.T) {
 		assertNothingPublished(t, f)
 	})
 
+	t.Run("product not found", func(t *testing.T) {
+		f := newFixture()
+		f.catalog.productErr = fmt.Errorf("product %s: %w", f.quote.ProductID, domain.ErrProductNotFound)
+
+		_, err := f.execute()
+
+		assertViolations(t, err, []domain.Violation{
+			{Field: domain.FieldProductID, Message: domain.MsgProductNotFound, Value: f.quote.ProductID},
+		})
+		assertNothingSaved(t, f)
+		assertNothingPublished(t, f)
+	})
+
+	t.Run("offer not found", func(t *testing.T) {
+		f := newFixture()
+		f.catalog.offerErr = fmt.Errorf("offer %s: %w", f.quote.OfferID, domain.ErrOfferNotFound)
+
+		_, err := f.execute()
+
+		assertViolations(t, err, []domain.Violation{
+			{Field: domain.FieldOfferID, Message: domain.MsgOfferNotFound, Value: f.quote.OfferID},
+		})
+		assertNothingSaved(t, f)
+		assertNothingPublished(t, f)
+	})
+
 	t.Run("invalid quote", func(t *testing.T) {
 		f := newFixture()
 		f.catalog.product.Active = false
@@ -117,6 +145,17 @@ func TestCreateQuoteFailures(t *testing.T) {
 			t.Fatalf("expected quote saved before publish, got %d", len(f.repository.saved))
 		}
 	})
+}
+
+func assertViolations(t *testing.T, err error, want []domain.Violation) {
+	t.Helper()
+	var vErr *domain.ValidationError
+	if !errors.As(err, &vErr) {
+		t.Fatalf("expected ValidationError, got %v", err)
+	}
+	if !slices.Equal(vErr.Violations, want) {
+		t.Fatalf("expected %v, got %v", want, vErr.Violations)
+	}
 }
 
 func assertNothingSaved(t *testing.T, f fixture) {

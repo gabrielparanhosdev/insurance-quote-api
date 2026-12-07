@@ -39,6 +39,10 @@ func (h *quoteHandler) create(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusBadRequest, "request body is not a valid quote JSON", nil)
 		return
 	}
+	if violations := validateRequest(request); len(violations) > 0 {
+		writeProblem(w, http.StatusBadRequest, "request body has missing or invalid fields", violations)
+		return
+	}
 
 	created, err := h.creator.Execute(r.Context(), request.toDomain())
 	if err != nil {

@@ -142,6 +142,25 @@ func TestCoveragesRule(t *testing.T) {
 			t.Fatalf("expected no violations, got %v", violations)
 		}
 	})
+
+	t.Run("violations sorted by coverage name", func(t *testing.T) {
+		quote, product, offer := domaintest.ValidScenario()
+		quote.Coverages["Vendaval"] = domain.MoneyFromFloat(1000)
+		quote.Coverages["Alagamento"] = domain.MoneyFromFloat(1000)
+		quote.Coverages["Incêndio"] = domain.MoneyFromFloat(600000)
+
+		want := []domain.Violation{
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageNotOffered, Value: "Alagamento"},
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageExceedsMaximum, Value: "Incêndio"},
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageNotOffered, Value: "Vendaval"},
+		}
+		for range 20 {
+			violations := domain.CoveragesRule{}.Check(quote, product, offer)
+			if !slices.Equal(violations, want) {
+				t.Fatalf("expected %v, got %v", want, violations)
+			}
+		}
+	})
 }
 
 func TestAssistancesRule(t *testing.T) {
@@ -274,6 +293,47 @@ func TestCoverageTotalRule(t *testing.T) {
 		}
 		if !slices.Equal(violations, want) {
 			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+}
+
+func TestCoverageAmountRule(t *testing.T) {
+	t.Run("positive coverages", func(t *testing.T) {
+		quote, product, offer := domaintest.ValidScenario()
+		violations := domain.CoverageAmountRule{}.Check(quote, product, offer)
+
+		if len(violations) != 0 {
+			t.Fatalf("expected no violations, got %v", violations)
+		}
+	})
+
+	t.Run("no coverages", func(t *testing.T) {
+		quote, product, offer := domaintest.ValidScenario()
+		quote.Coverages = map[string]domain.Money{}
+		violations := domain.CoverageAmountRule{}.Check(quote, product, offer)
+
+		want := []domain.Violation{
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageRequired},
+		}
+		if !slices.Equal(violations, want) {
+			t.Fatalf("expected %v, got %v", want, violations)
+		}
+	})
+
+	t.Run("zero and negative amounts", func(t *testing.T) {
+		quote, product, offer := domaintest.ValidScenario()
+		quote.Coverages["Incêndio"] = domain.MoneyFromFloat(-1000)
+		quote.Coverages["Desastres naturais"] = 0
+
+		want := []domain.Violation{
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageAmountNotPositive, Value: "Desastres naturais"},
+			{Field: domain.FieldCoverages, Message: domain.MsgCoverageAmountNotPositive, Value: "Incêndio"},
+		}
+		for range 20 {
+			violations := domain.CoverageAmountRule{}.Check(quote, product, offer)
+			if !slices.Equal(violations, want) {
+				t.Fatalf("expected %v, got %v", want, violations)
+			}
 		}
 	})
 }

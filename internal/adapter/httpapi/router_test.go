@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,6 +60,22 @@ func TestRouter(t *testing.T) {
 	}
 }
 
+func TestHealth(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestRouter(t).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+	if got := recorder.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("expected application/json, got %q", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(body) != 1 || body["status"] != "ok" {
+		t.Fatalf(`expected {"status":"ok"}, got %v`, body)
+	}
+}
+
 func TestDocsRoutes(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -69,7 +86,7 @@ func TestDocsRoutes(t *testing.T) {
 	}{
 		{name: "swagger ui", path: "/docs/", wantStatus: http.StatusOK, wantContentType: "text/html; charset=utf-8", wantBody: "swagger-ui"},
 		{name: "openapi contract", path: "/docs/openapi.yaml", wantStatus: http.StatusOK, wantContentType: "application/yaml", wantBody: "openapi: 3.0.3"},
-		{name: "docs without trailing slash", path: "/docs", wantStatus: http.StatusMovedPermanently},
+		{name: "docs without trailing slash", path: "/docs", wantStatus: http.StatusTemporaryRedirect},
 		{name: "missing file", path: "/docs/secret.txt", wantStatus: http.StatusNotFound},
 	}
 

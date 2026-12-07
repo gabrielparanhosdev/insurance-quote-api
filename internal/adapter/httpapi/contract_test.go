@@ -81,6 +81,7 @@ func TestContract(t *testing.T) {
 		{name: "health", method: http.MethodGet, path: "/health", validateRequest: true, wantStatus: http.StatusOK},
 		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), validateRequest: true, wantStatus: http.StatusCreated},
 		{name: "create quote with malformed body", method: http.MethodPost, path: "/quotes", body: []byte(`{"product_id": `), wantStatus: http.StatusBadRequest},
+		{name: "create quote missing required fields", method: http.MethodPost, path: "/quotes", body: []byte(`{}`), wantStatus: http.StatusBadRequest},
 		{name: "create quote breaking rules", method: http.MethodPost, path: "/quotes", body: readPayload(t), creator: &fakeCreator{err: validationErr}, validateRequest: true, wantStatus: http.StatusUnprocessableEntity},
 		{name: "create quote unexpected error", method: http.MethodPost, path: "/quotes", body: readPayload(t), creator: &fakeCreator{err: errors.New("boom")}, validateRequest: true, wantStatus: http.StatusInternalServerError},
 		{name: "get quote", method: http.MethodGet, path: "/quotes/22345", validateRequest: true, wantStatus: http.StatusOK},
