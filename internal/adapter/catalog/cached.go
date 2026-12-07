@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
@@ -17,8 +19,8 @@ type Cached struct {
 func NewCached(next application.Catalog, ttl time.Duration) *Cached {
 	return &Cached{
 		next:     next,
-		products: newTTLCache[domain.Product](ttl),
-		offers:   newTTLCache[domain.Offer](ttl),
+		products: newTTLCache(ttl, cloneProduct),
+		offers:   newTTLCache(ttl, cloneOffer),
 	}
 }
 
@@ -46,4 +48,15 @@ func (c *Cached) GetOffer(ctx context.Context, id string) (domain.Offer, error) 
 	}
 	c.offers.set(id, offer)
 	return offer, nil
+}
+
+func cloneProduct(product domain.Product) domain.Product {
+	product.Offers = slices.Clone(product.Offers)
+	return product
+}
+
+func cloneOffer(offer domain.Offer) domain.Offer {
+	offer.Coverages = maps.Clone(offer.Coverages)
+	offer.Assistances = slices.Clone(offer.Assistances)
+	return offer
 }

@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -166,5 +167,43 @@ func TestCachedGetOffer(t *testing.T) {
 				t.Fatalf("expected refresh after ttl, got %d calls", next.offerCalls)
 			}
 		})
+	})
+}
+
+func TestCachedIsolatesStoredValues(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("product", func(t *testing.T) {
+		next := newCountingCatalog()
+		_, want, _ := domaintest.ValidScenario()
+		cached := catalog.NewCached(next, cacheTTL)
+
+		miss, _ := cached.GetProduct(ctx, want.ID)
+		miss.Offers[0] = "changed through the miss"
+		hit, _ := cached.GetProduct(ctx, want.ID)
+		hit.Offers[1] = "changed through the hit"
+		got, _ := cached.GetProduct(ctx, want.ID)
+
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected cached product untouched %+v, got %+v", want, got)
+		}
+	})
+
+	t.Run("offer", func(t *testing.T) {
+		next := newCountingCatalog()
+		_, _, want := domaintest.ValidScenario()
+		cached := catalog.NewCached(next, cacheTTL)
+
+		miss, _ := cached.GetOffer(ctx, want.ID)
+		miss.Coverages["Incêndio"] = 1
+		miss.Assistances[0] = "changed through the miss"
+		hit, _ := cached.GetOffer(ctx, want.ID)
+		hit.Coverages["Roubo"] = 1
+		hit.Assistances[1] = "changed through the hit"
+		got, _ := cached.GetOffer(ctx, want.ID)
+
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("expected cached offer untouched %+v, got %+v", want, got)
+		}
 	})
 }
