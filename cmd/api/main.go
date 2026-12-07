@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/memory"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
@@ -33,16 +36,22 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 
 	docs, err := openDocs(cfg.DocsDir)
 	if err != nil {
 		return err
 	}
 
+	redisClient := newRedisClient(cfg)
+	defer redisClient.Close()
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           newHandler(docs, logger),
+		Handler:           newHandler(newCatalog(cfg, redisClient, logger), docs, logger),
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
 
@@ -60,12 +69,26 @@ func openDocs(dir string) (fs.FS, error) {
 	return docs, nil
 }
 
-func newHandler(docs fs.FS, logger *slog.Logger) http.Handler {
-	catalog := memory.SeedCatalog()
+func newRedisClient(cfg config.Config) redis.UniversalClient {
+	return redis.NewUniversalClient(&redis.UniversalOptions{
+		Addrs:        []string{cfg.RedisAddr},
+		DialTimeout:  cfg.RedisTimeout,
+		ReadTimeout:  cfg.RedisTimeout,
+		WriteTimeout: cfg.RedisTimeout,
+	})
+}
+
+func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *slog.Logger) application.Catalog {
+	remote := catalog.NewClient(cfg.CatalogURL, &http.Client{Timeout: cfg.CatalogTimeout})
+	shared := catalog.NewRedisCached(remote, redisClient, cfg.CatalogRedisCacheTTL, logger)
+	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
+}
+
+func newHandler(productCatalog application.Catalog, docs fs.FS, logger *slog.Logger) http.Handler {
 	repository := memory.NewQuoteRepository()
 	publisher := memory.NewLogPublisher(logger)
 
-	createQuote := application.NewCreateQuote(catalog, repository, publisher)
+	createQuote := application.NewCreateQuote(productCatalog, repository, publisher)
 	getQuote := application.NewGetQuote(repository)
 
 	return httpapi.NewRouter(createQuote, getQuote, docs, logger)
