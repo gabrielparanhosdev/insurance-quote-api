@@ -19,7 +19,7 @@ func TestRedisCachedSkipsValuesThatCannotBeEncoded(t *testing.T) {
 	var logs bytes.Buffer
 	cached := NewRedisCached(nil, client, time.Minute, slog.New(slog.NewTextHandler(&logs, nil)))
 
-	cached.write(context.Background(), "catalog:v1:broken", make(chan int))
+	cached.write(context.Background(), "catalog:v2:broken", make(chan int))
 
 	if keys := server.Keys(); len(keys) != 0 {
 		t.Fatalf("expected nothing cached, got %v", keys)
