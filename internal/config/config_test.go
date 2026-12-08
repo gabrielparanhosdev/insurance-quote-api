@@ -19,6 +19,9 @@ var allKeys = []string{
 	"REDIS_TIMEOUT",
 	"DATABASE_URL",
 	"RABBITMQ_URL",
+	"RABBITMQ_TIMEOUT",
+	"OUTBOX_POLL_INTERVAL",
+	"OUTBOX_BATCH_SIZE",
 }
 
 const (
@@ -52,6 +55,9 @@ func TestLoad(t *testing.T) {
 			RedisTimeout:         500 * time.Millisecond,
 			DatabaseURL:          databaseURL,
 			RabbitMQURL:          rabbitmqURL,
+			RabbitMQTimeout:      5 * time.Second,
+			OutboxPollInterval:   time.Second,
+			OutboxBatchSize:      100,
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)
@@ -68,6 +74,9 @@ func TestLoad(t *testing.T) {
 		t.Setenv("CATALOG_REDIS_CACHE_TTL", "15m")
 		t.Setenv("REDIS_ADDR", "redis:6379")
 		t.Setenv("REDIS_TIMEOUT", "250ms")
+		t.Setenv("RABBITMQ_TIMEOUT", "3s")
+		t.Setenv("OUTBOX_POLL_INTERVAL", "200ms")
+		t.Setenv("OUTBOX_BATCH_SIZE", "50")
 
 		got, err := config.Load()
 
@@ -82,6 +91,9 @@ func TestLoad(t *testing.T) {
 			RedisTimeout:         250 * time.Millisecond,
 			DatabaseURL:          databaseURL,
 			RabbitMQURL:          rabbitmqURL,
+			RabbitMQTimeout:      3 * time.Second,
+			OutboxPollInterval:   200 * time.Millisecond,
+			OutboxBatchSize:      50,
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)
@@ -107,16 +119,33 @@ func TestLoad(t *testing.T) {
 		minimalEnv(t)
 		t.Setenv("CATALOG_TIMEOUT", "abc")
 		t.Setenv("REDIS_TIMEOUT", "-1s")
+		t.Setenv("RABBITMQ_TIMEOUT", "0s")
+		t.Setenv("OUTBOX_POLL_INTERVAL", "soon")
 
 		_, err := config.Load()
 
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
-		for _, key := range []string{"CATALOG_TIMEOUT", "REDIS_TIMEOUT"} {
+		for _, key := range []string{"CATALOG_TIMEOUT", "REDIS_TIMEOUT", "RABBITMQ_TIMEOUT", "OUTBOX_POLL_INTERVAL"} {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("expected error to mention %s, got %v", key, err)
 			}
+		}
+	})
+
+	t.Run("invalid batch size", func(t *testing.T) {
+		for _, raw := range []string{"abc", "0", "-5", "1.5"} {
+			t.Run(raw, func(t *testing.T) {
+				minimalEnv(t)
+				t.Setenv("OUTBOX_BATCH_SIZE", raw)
+
+				_, err := config.Load()
+
+				if err == nil || !strings.Contains(err.Error(), "OUTBOX_BATCH_SIZE") {
+					t.Fatalf("expected error mentioning OUTBOX_BATCH_SIZE, got %v", err)
+				}
+			})
 		}
 	})
 

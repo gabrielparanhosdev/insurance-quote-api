@@ -31,9 +31,6 @@ const (
 	idleTimeout         = 60 * time.Second
 	shutdownTimeout     = 10 * time.Second
 	databasePingTimeout = 5 * time.Second
-	rabbitmqTimeout     = 5 * time.Second
-	outboxPollInterval  = time.Second
-	outboxBatchSize     = 100
 )
 
 func main() {
@@ -62,7 +59,7 @@ func run(logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	publisher, err := rabbitmq.NewPublisher(cfg.RabbitMQURL, rabbitmqTimeout)
+	publisher, err := rabbitmq.NewPublisher(cfg.RabbitMQURL, cfg.RabbitMQTimeout)
 	if err != nil {
 		return fmt.Errorf("rabbitmq: %w", err)
 	}
@@ -73,7 +70,7 @@ func run(logger *slog.Logger) error {
 
 	productCatalog := newCatalog(cfg, redisClient, logger)
 	quotes := postgres.NewQuoteRepository(pool)
-	relay := application.NewOutboxRelay(postgres.NewOutbox(pool), publisher, outboxPollInterval, outboxBatchSize, logger)
+	relay := application.NewOutboxRelay(postgres.NewOutbox(pool), publisher, cfg.OutboxPollInterval, cfg.OutboxBatchSize, logger)
 
 	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
 

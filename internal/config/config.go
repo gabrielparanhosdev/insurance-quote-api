@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -20,6 +21,9 @@ type Config struct {
 	RedisTimeout         time.Duration
 	DatabaseURL          string
 	RabbitMQURL          string
+	RabbitMQTimeout      time.Duration
+	OutboxPollInterval   time.Duration
+	OutboxBatchSize      int
 }
 
 func Load() (Config, error) {
@@ -35,6 +39,9 @@ func Load() (Config, error) {
 		RedisTimeout:         env.duration("REDIS_TIMEOUT", 500*time.Millisecond),
 		DatabaseURL:          env.required("DATABASE_URL"),
 		RabbitMQURL:          env.required("RABBITMQ_URL"),
+		RabbitMQTimeout:      env.duration("RABBITMQ_TIMEOUT", 5*time.Second),
+		OutboxPollInterval:   env.duration("OUTBOX_POLL_INTERVAL", time.Second),
+		OutboxBatchSize:      env.positiveInt("OUTBOX_BATCH_SIZE", 100),
 	}
 	return cfg, errors.Join(env.errs...)
 }
@@ -73,6 +80,19 @@ func (r *envReader) duration(key string, fallback time.Duration) time.Duration {
 	value, err := time.ParseDuration(raw)
 	if err != nil || value <= 0 {
 		r.errs = append(r.errs, fmt.Errorf("%s must be a positive duration like 500ms or 2s, got %q", key, raw))
+		return 0
+	}
+	return value
+}
+
+func (r *envReader) positiveInt(key string, fallback int) int {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		r.errs = append(r.errs, fmt.Errorf("%s must be a positive integer like 100, got %q", key, raw))
 		return 0
 	}
 	return value
