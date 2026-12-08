@@ -35,14 +35,17 @@ const (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
-	if err := run(logger); err != nil {
+	err := run(ctx, logger)
+	stop()
+	if err != nil {
 		logger.Error("server stopped with error", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(logger *slog.Logger) error {
+func run(ctx context.Context, logger *slog.Logger) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
@@ -75,7 +78,7 @@ func run(logger *slog.Logger) error {
 
 	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
 	var workers sync.WaitGroup
