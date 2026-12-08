@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 const redisTTL = 5 * time.Minute
@@ -39,7 +39,7 @@ func (f redisFixture) cached(next *countingCatalog) *catalog.RedisCached {
 
 func readMockBody(t *testing.T, name string) []byte {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(projectRoot(t), "mocks", "catalog", "__files", name))
+	body, err := os.ReadFile(testsupport.ProjectPath(t, "mocks", "catalog", "__files", name))
 	if err != nil {
 		t.Fatalf("read mock body: %v", err)
 	}

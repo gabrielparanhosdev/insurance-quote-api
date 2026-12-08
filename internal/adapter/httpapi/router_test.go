@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 var testDocs = fstest.MapFS{
@@ -110,7 +110,7 @@ func TestDocsRoutes(t *testing.T) {
 }
 
 func TestDocsServeProjectFiles(t *testing.T) {
-	docs := os.DirFS(filepath.Join(projectRoot(t), "api"))
+	docs := os.DirFS(testsupport.ProjectPath(t, "api"))
 	router := NewRouter(&fakeCreator{}, &fakeGetter{}, docs, discardLogger())
 
 	for path, want := range map[string]string{

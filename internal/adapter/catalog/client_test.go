@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -18,25 +17,8 @@ import (
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain/domaintest"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
-
-func projectRoot(t *testing.T) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("go.mod not found")
-		}
-		dir = parent
-	}
-}
 
 func newMockServer(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -45,7 +27,7 @@ func newMockServer(t *testing.T) *httptest.Server {
 
 func newMockHandler(t *testing.T) http.Handler {
 	t.Helper()
-	files := os.DirFS(filepath.Join(projectRoot(t), "mocks", "catalog", "__files"))
+	files := os.DirFS(testsupport.ProjectPath(t, "mocks", "catalog", "__files"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		body, err := fs.ReadFile(files, r.PathValue("kind")+"/"+r.PathValue("id")+".json")
