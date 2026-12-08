@@ -61,14 +61,9 @@ func (p *Publisher) Close() error {
 }
 
 func (p *Publisher) connect() error {
-	properties := amqp.NewConnectionProperties()
-	properties.SetClientConnectionName(connectionName)
-	conn, err := amqp.DialConfig(p.url, amqp.Config{
-		Dial:       amqp.DefaultDial(p.timeout),
-		Properties: properties,
-	})
+	conn, err := dial(p.url, connectionName, p.timeout)
 	if err != nil {
-		return fmt.Errorf("dial: %w", err)
+		return err
 	}
 
 	channel, err := conn.Channel()
@@ -85,25 +80,12 @@ func (p *Publisher) connect() error {
 }
 
 func declareTopology(channel *amqp.Channel) error {
-	steps := []func() error{
+	return declare(
 		func() error { return channel.Confirm(false) },
-		func() error {
-			return channel.ExchangeDeclare(exchangeName, amqp.ExchangeTopic, true, false, false, false, nil)
-		},
-		func() error {
-			_, err := channel.QueueDeclare(quoteReceived, true, false, false, false, amqp.Table{
-				amqp.QueueTypeArg: amqp.QueueTypeQuorum,
-			})
-			return err
-		},
+		func() error { return declareExchange(channel, exchangeName, amqp.ExchangeTopic) },
+		func() error { return declareQuorumQueue(channel, quoteReceived, nil) },
 		func() error { return channel.QueueBind(quoteReceived, quoteReceived, exchangeName, false, nil) },
-	}
-	for _, step := range steps {
-		if err := step(); err != nil {
-			return err
-		}
-	}
-	return nil
+	)
 }
 
 func (p *Publisher) publish(ctx context.Context, message envelope) error {

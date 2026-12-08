@@ -106,9 +106,13 @@ func (b broker) run(t *testing.T, cmd ...string) string {
 	return string(output)
 }
 
+func vhostName(t *testing.T) string {
+	return strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
+}
+
 func (b broker) vhost(t *testing.T) string {
 	t.Helper()
-	name := strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
+	name := vhostName(t)
 	b.admin(t, http.MethodPut, "vhosts/"+url.PathEscape(name), "")
 	b.admin(t, http.MethodPut, "permissions/"+url.PathEscape(name)+"/quotes", `{"configure":".*","write":".*","read":".*"}`)
 	return name
