@@ -32,7 +32,7 @@ func Load() (Config, error) {
 		CatalogRedisCacheTTL: env.duration("CATALOG_REDIS_CACHE_TTL", 5*time.Minute),
 		RedisAddr:            env.text("REDIS_ADDR", "localhost:6379"),
 		RedisTimeout:         env.duration("REDIS_TIMEOUT", 500*time.Millisecond),
-		DatabaseURL:          env.text("DATABASE_URL", "postgres://quotes:quotes@localhost:5432/quotes?sslmode=disable"),
+		DatabaseURL:          env.required("DATABASE_URL"),
 	}
 	return cfg, errors.Join(env.errs...)
 }
@@ -43,6 +43,14 @@ type envReader struct {
 
 func (r *envReader) text(key, fallback string) string {
 	return cmp.Or(os.Getenv(key), fallback)
+}
+
+func (r *envReader) required(key string) string {
+	value := os.Getenv(key)
+	if value == "" {
+		r.errs = append(r.errs, fmt.Errorf("%s is required", key))
+	}
+	return value
 }
 
 func (r *envReader) httpURL(key, fallback string) string {

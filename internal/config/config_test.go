@@ -20,16 +20,19 @@ var allKeys = []string{
 	"DATABASE_URL",
 }
 
-func clearEnv(t *testing.T) {
+const databaseURL = "postgres://app:secret@db:5432/quotes"
+
+func minimalEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range allKeys {
 		t.Setenv(key, "")
 	}
+	t.Setenv("DATABASE_URL", databaseURL)
 }
 
 func TestLoad(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
-		clearEnv(t)
+		minimalEnv(t)
 
 		got, err := config.Load()
 
@@ -42,7 +45,7 @@ func TestLoad(t *testing.T) {
 			CatalogRedisCacheTTL: 5 * time.Minute,
 			RedisAddr:            "localhost:6379",
 			RedisTimeout:         500 * time.Millisecond,
-			DatabaseURL:          "postgres://quotes:quotes@localhost:5432/quotes?sslmode=disable",
+			DatabaseURL:          databaseURL,
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)
@@ -50,7 +53,7 @@ func TestLoad(t *testing.T) {
 	})
 
 	t.Run("from environment", func(t *testing.T) {
-		clearEnv(t)
+		minimalEnv(t)
 		t.Setenv("PORT", "9090")
 		t.Setenv("API_DOCS_DIR", "/srv/docs")
 		t.Setenv("CATALOG_URL", "http://catalog:8080")
@@ -59,7 +62,6 @@ func TestLoad(t *testing.T) {
 		t.Setenv("CATALOG_REDIS_CACHE_TTL", "15m")
 		t.Setenv("REDIS_ADDR", "redis:6379")
 		t.Setenv("REDIS_TIMEOUT", "250ms")
-		t.Setenv("DATABASE_URL", "postgres://app:secret@db:5432/quotes")
 
 		got, err := config.Load()
 
@@ -72,15 +74,26 @@ func TestLoad(t *testing.T) {
 			CatalogRedisCacheTTL: 15 * time.Minute,
 			RedisAddr:            "redis:6379",
 			RedisTimeout:         250 * time.Millisecond,
-			DatabaseURL:          "postgres://app:secret@db:5432/quotes",
+			DatabaseURL:          databaseURL,
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)
 		}
 	})
 
+	t.Run("database url is required", func(t *testing.T) {
+		minimalEnv(t)
+		t.Setenv("DATABASE_URL", "")
+
+		_, err := config.Load()
+
+		if err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
+			t.Fatalf("expected DATABASE_URL is required, got %v", err)
+		}
+	})
+
 	t.Run("invalid durations", func(t *testing.T) {
-		clearEnv(t)
+		minimalEnv(t)
 		t.Setenv("CATALOG_TIMEOUT", "abc")
 		t.Setenv("REDIS_TIMEOUT", "-1s")
 
@@ -97,7 +110,7 @@ func TestLoad(t *testing.T) {
 	})
 
 	t.Run("https catalog url", func(t *testing.T) {
-		clearEnv(t)
+		minimalEnv(t)
 		t.Setenv("CATALOG_URL", "https://catalog.example.com/v1")
 
 		got, err := config.Load()
@@ -116,7 +129,7 @@ func TestLoad(t *testing.T) {
 			"http://bad host",
 		} {
 			t.Run(raw, func(t *testing.T) {
-				clearEnv(t)
+				minimalEnv(t)
 				t.Setenv("CATALOG_URL", raw)
 
 				_, err := config.Load()
@@ -129,7 +142,7 @@ func TestLoad(t *testing.T) {
 	})
 
 	t.Run("reports every invalid variable", func(t *testing.T) {
-		clearEnv(t)
+		minimalEnv(t)
 		t.Setenv("CATALOG_URL", "catalog:8080")
 		t.Setenv("REDIS_TIMEOUT", "abc")
 
