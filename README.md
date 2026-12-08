@@ -314,6 +314,114 @@ The code was written test first. The domain and the use cases are tested without
 
 The end to end test calls the same `run(ctx)` as `main`, against PostgreSQL, RabbitMQ, Redis and WireMock. It follows a quote from the `POST` to the issued policy, and stops the API in the middle of attaching a policy. Every production package under `internal/` has 100% coverage. `domaintest` and `testsupport` are test helpers, and `cmd/api` is at 88.6% because `main()` only runs as the real process. The tests were also checked with hand-made mutation testing: break the code on purpose and expect a test to fail.
 
+## Observability
+
+### Logs
+
+Logs are JSON lines on stdout, written with `log/slog`, with the fields of the syslog standard ([RFC 5424](https://www.rfc-editor.org/rfc/rfc5424)):
+
+```json
+{"timestamp":"2026-12-08T20:12:15.504157Z","level":"informational","msg":"request completed","hostname":"f341320d41d3","app_name":"insurance-quote-api","procid":"1","msgid":"http.request","method":"POST","route":"/quotes","path":"/quotes","status":201,"duration_ms":62.774,"severity":6,"request_id":"RVX2HUX3GJGUYZ6AKV3QWU3ZUI","trace_id":"d68bb2d9a8111ef3f3ed212d236a3bd5","span_id":"68ad5bcec3a4b9d8"}
+```
+
+- `level` and `severity` use the 8 syslog severities, from `emergency` (0) to `debug` (7).
+- `msgid` identifies the event and never changes, even if the message text does. Alerts and searches should use it.
+- `request_id` is on every line written during a request, and `trace_id` and `span_id` on every line written inside a span.
+
+| `msgid` | Level | When |
+| --- | --- | --- |
+| `server.listening` | notice | the API started |
+| `server.shutting_down` | notice | the API received `SIGTERM` |
+| `server.failed` | critical | the API could not start or stopped with an error |
+| `http.request` | informational | a request finished, with method, route, status and duration |
+| `quote.create_failed`, `quote.get_failed` | error | a request answered `500` |
+| `readiness.check_failed` | warning | a `/ready` check is down |
+| `catalog.cache.read_failed`, `catalog.cache.write_failed`, `catalog.cache.invalid_entry`, `catalog.cache.encode_failed` | warning | Redis failed and the API went to the catalog |
+| `outbox.relay_failed` | error | the relay could not publish |
+| `policy.attached` | informational | a policy was stored on its quote |
+| `policy.dead_lettered` | warning | a `policy.issued` message went to the DLQ |
+| `policy.requeued` | error | a `policy.issued` message went back to the queue |
+| `policy.consumer.disconnected` | error | the consumer lost RabbitMQ and will retry |
+| `tracing.failed`, `tracing.flush_failed` | warning | spans could not be exported |
+
+The `http.request` lines of `/health`, `/ready` and `/metrics` are written at `debug`, which is below the default level. Probes and scrapes run every few seconds and would bury the real traffic.
+
+### Request id
+
+Every response has an `X-Request-ID` header. A caller's id is kept when it has 1 to 64 letters, digits, `.`, `_` or `-`. Otherwise the API generates one, so a malicious header cannot forge or break log lines. Send your own id to find your request in the logs:
+
+```sh
+curl -i localhost:8080/quotes/1 -H 'X-Request-ID: my-request-1'
+docker compose logs api | grep my-request-1
+```
+
+### Health and readiness
+
+| Route | Kind | Answers |
+| --- | --- | --- |
+| `/health` | liveness | `200` while the process is running |
+| `/ready` | readiness | `200` when every check is up, `503` otherwise, with each check as `up` or `down` |
+
+`/ready` has two checks:
+
+- `database` pings PostgreSQL on every call, with a 2 second timeout.
+- `consumer` turns `up` after the first time the `policy.issued` consumer subscribes to its queue, and stays up.
+
+The consumer check does not go back down when RabbitMQ drops, because the consumer already reconnects on its own. Taking every pod out of the load balancer would only break `POST /quotes`, which does not need the broker thanks to the outbox.
+
+### Metrics
+
+`/metrics` serves the Prometheus text format:
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `http_server_request_duration_seconds` | histogram | `method`, `route`, `code` |
+| `policy_issued_messages_total` | counter | `outcome`: `attached`, `dead_lettered` or `requeued` |
+| `go_*`, `process_*` | | Go runtime and process collectors |
+
+- The histogram name follows the OpenTelemetry HTTP semantic conventions.
+- `route` is the route template, like `/quotes/{id}`, so the number of series does not grow with the ids.
+- Methods outside the HTTP standard become `_OTHER`, so made-up methods cannot create new series either.
+- The three outcomes start at zero, so `rate()` works before the first message.
+
+Some useful queries:
+
+```promql
+histogram_quantile(0.99, sum by (le, route) (rate(http_server_request_duration_seconds_bucket[5m])))
+sum by (route) (rate(http_server_request_duration_seconds_count{code=~"5.."}[5m]))
+increase(policy_issued_messages_total{outcome="dead_lettered"}[1h])
+```
+
+`/metrics` is served on the same port as the API. In production, the ingress should not expose it to the internet.
+
+### Traces
+
+Tracing uses the OpenTelemetry SDK, configured by the standard [`OTEL_*` environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/):
+
+| Variable | In Compose | Purpose |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://jaeger:4318` | where spans are sent, over OTLP/HTTP |
+| `OTEL_SERVICE_NAME` | | overrides the service name, `insurance-quote-api` by default |
+| `OTEL_TRACES_EXPORTER` | | `otlp` by default, `console` or `none` to change it |
+| `OTEL_TRACES_SAMPLER` | | `parentbased_always_on` by default |
+| `OTEL_RESOURCE_ATTRIBUTES` | | extra attributes, like `deployment.environment.name=staging` |
+
+The Go exporter uses HTTPS unless the endpoint says otherwise, so a local collector needs the `http://` prefix. When running the API outside Compose, point it to `http://localhost:4318`.
+
+Spans are created for:
+
+- every request, named after its route (`POST /quotes`), except `/health`, `/ready` and `/metrics`;
+- each HTTP call to the catalog (a cache hit makes none);
+- each Redis command;
+- each publish to RabbitMQ (`publish insurance.events`);
+- each `policy.issued` message processed (`process policy.issued`).
+
+Context crosses process boundaries in the W3C `traceparent` header, both in HTTP and in AMQP headers. It also crosses the outbox: the event row stores the trace context of the request, so the relay's publish joins the request's trace even though it runs later.
+
+To see a trace, create a quote and open the Jaeger UI at http://localhost:16686, choose the `insurance-quote-api` service and find the `POST /quotes` trace. After you publish a `policy.issued` for the quote, its `process policy.issued` span shows up too.
+
+PostgreSQL queries have no span of their own: the only pgx instrumentation is a community package, not an official OpenTelemetry one. Each new Redis connection shows a `client` span with the error `unknown subcommand 'maint_notifications'`. The go-redis client asks whether the server supports maintenance notifications, a feature open source Redis does not have, and carries on without it.
+
 ## Assumptions
 
 - The challenge does not define the catalog's routes, so the mock serves `GET /products/{id}` and `GET /offers/{id}`.
