@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"time"
 )
@@ -20,40 +21,47 @@ type Config struct {
 }
 
 func Load() (Config, error) {
-	var errs []error
-	duration := func(key string, fallback time.Duration) time.Duration {
-		value, err := durationEnv(key, fallback)
-		if err != nil {
-			errs = append(errs, err)
-		}
-		return value
-	}
-
+	var env envReader
 	cfg := Config{
-		Port:                 stringEnv("PORT", "8080"),
-		DocsDir:              stringEnv("API_DOCS_DIR", "api"),
-		CatalogURL:           stringEnv("CATALOG_URL", "http://localhost:8081"),
-		CatalogTimeout:       duration("CATALOG_TIMEOUT", 2*time.Second),
-		CatalogLocalCacheTTL: duration("CATALOG_LOCAL_CACHE_TTL", 30*time.Second),
-		CatalogRedisCacheTTL: duration("CATALOG_REDIS_CACHE_TTL", 5*time.Minute),
-		RedisAddr:            stringEnv("REDIS_ADDR", "localhost:6379"),
-		RedisTimeout:         duration("REDIS_TIMEOUT", 500*time.Millisecond),
+		Port:                 env.text("PORT", "8080"),
+		DocsDir:              env.text("API_DOCS_DIR", "api"),
+		CatalogURL:           env.httpURL("CATALOG_URL", "http://localhost:8081"),
+		CatalogTimeout:       env.duration("CATALOG_TIMEOUT", 2*time.Second),
+		CatalogLocalCacheTTL: env.duration("CATALOG_LOCAL_CACHE_TTL", 30*time.Second),
+		CatalogRedisCacheTTL: env.duration("CATALOG_REDIS_CACHE_TTL", 5*time.Minute),
+		RedisAddr:            env.text("REDIS_ADDR", "localhost:6379"),
+		RedisTimeout:         env.duration("REDIS_TIMEOUT", 500*time.Millisecond),
 	}
-	return cfg, errors.Join(errs...)
+	return cfg, errors.Join(env.errs...)
 }
 
-func stringEnv(key, fallback string) string {
+type envReader struct {
+	errs []error
+}
+
+func (r *envReader) text(key, fallback string) string {
 	return cmp.Or(os.Getenv(key), fallback)
 }
 
-func durationEnv(key string, fallback time.Duration) (time.Duration, error) {
+func (r *envReader) httpURL(key, fallback string) string {
+	raw := r.text(key, fallback)
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		r.errs = append(r.errs, fmt.Errorf("%s must be an absolute http or https URL like http://catalog:8080, got %q", key, raw))
+		return ""
+	}
+	return raw
+}
+
+func (r *envReader) duration(key string, fallback time.Duration) time.Duration {
 	raw := os.Getenv(key)
 	if raw == "" {
-		return fallback, nil
+		return fallback
 	}
 	value, err := time.ParseDuration(raw)
 	if err != nil || value <= 0 {
-		return 0, fmt.Errorf("%s must be a positive duration like 500ms or 2s, got %q", key, raw)
+		r.errs = append(r.errs, fmt.Errorf("%s must be a positive duration like 500ms or 2s, got %q", key, raw))
+		return 0
 	}
-	return value, nil
+	return value
 }
