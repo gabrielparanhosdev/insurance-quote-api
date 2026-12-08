@@ -55,6 +55,21 @@ func startDatabase(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+func rejectOutbox(t *testing.T, pool *pgxpool.Pool, trigger string) {
+	t.Helper()
+	for _, statement := range []string{
+		`CREATE FUNCTION reject_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'outbox unavailable'; END $$`,
+		"CREATE " + trigger + " EXECUTE FUNCTION reject_outbox()",
+	} {
+		if _, err := pool.Exec(context.Background(), statement); err != nil {
+			t.Fatalf("break outbox: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DROP TRIGGER reject_outbox ON outbox; DROP FUNCTION reject_outbox()")
+	})
+}
+
 func canceledContext() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -148,17 +163,7 @@ func TestQuoteRepository(t *testing.T) {
 	})
 
 	t.Run("quote is not saved when its event cannot be recorded", func(t *testing.T) {
-		for _, statement := range []string{
-			`CREATE FUNCTION reject_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'outbox unavailable'; END $$`,
-			`CREATE TRIGGER reject_outbox BEFORE INSERT ON outbox FOR EACH ROW EXECUTE FUNCTION reject_outbox()`,
-		} {
-			if _, err := pool.Exec(ctx, statement); err != nil {
-				t.Fatalf("break outbox: %v", err)
-			}
-		}
-		t.Cleanup(func() {
-			_, _ = pool.Exec(context.Background(), "DROP TRIGGER reject_outbox ON outbox; DROP FUNCTION reject_outbox()")
-		})
+		rejectOutbox(t, pool, "TRIGGER reject_outbox BEFORE INSERT ON outbox FOR EACH ROW")
 		var before, after int64
 		_ = pool.QueryRow(ctx, "SELECT count(*) FROM quotes").Scan(&before)
 		quote, _, _ := domaintest.ValidScenario()

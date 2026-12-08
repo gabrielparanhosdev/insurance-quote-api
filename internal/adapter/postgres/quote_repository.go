@@ -29,13 +29,12 @@ const (
 		)
 		SELECT id, created_at, updated_at FROM inserted`
 
-	selectQuote = `
-		SELECT
-			id, insurance_policy_id, product_id, offer_id, category,
-			total_monthly_premium_amount_cents, total_coverage_amount_cents,
-			coverages, assistances, customer, created_at, updated_at
-		FROM quotes
-		WHERE id = $1`
+	quoteColumns = `
+		q.id, q.insurance_policy_id, q.product_id, q.offer_id, q.category,
+		q.total_monthly_premium_amount_cents, q.total_coverage_amount_cents,
+		q.coverages, q.assistances, q.customer, q.created_at, q.updated_at`
+
+	selectQuote = `SELECT ` + quoteColumns + ` FROM quotes q WHERE q.id = $1`
 )
 
 type QuoteRepository struct {
@@ -67,9 +66,20 @@ func (r *QuoteRepository) Save(ctx context.Context, quote domain.Quote) (domain.
 }
 
 func (r *QuoteRepository) FindByID(ctx context.Context, id int64) (domain.Quote, error) {
+	quote, err := scanQuote(r.pool.QueryRow(ctx, selectQuote, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Quote{}, domain.ErrQuoteNotFound
+	}
+	if err != nil {
+		return domain.Quote{}, fmt.Errorf("select quote %d: %w", id, err)
+	}
+	return quote, nil
+}
+
+func scanQuote(row pgx.Row, leading ...any) (domain.Quote, error) {
 	var quote domain.Quote
 	var customer customerRecord
-	err := r.pool.QueryRow(ctx, selectQuote, id).Scan(
+	err := row.Scan(append(leading,
 		&quote.ID,
 		&quote.InsurancePolicyID,
 		&quote.ProductID,
@@ -82,12 +92,9 @@ func (r *QuoteRepository) FindByID(ctx context.Context, id int64) (domain.Quote,
 		&customer,
 		&quote.CreatedAt,
 		&quote.UpdatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Quote{}, domain.ErrQuoteNotFound
-	}
+	)...)
 	if err != nil {
-		return domain.Quote{}, fmt.Errorf("select quote %d: %w", id, err)
+		return domain.Quote{}, err
 	}
 	quote.Customer = domain.Customer(customer)
 	quote.CreatedAt = quote.CreatedAt.UTC()
