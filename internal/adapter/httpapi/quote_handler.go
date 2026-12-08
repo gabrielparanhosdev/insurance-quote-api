@@ -61,7 +61,7 @@ func (h *quoteHandler) writeCreateError(w http.ResponseWriter, r *http.Request, 
 		for i, v := range validationErr.Violations {
 			violations[i] = violationDTO(v)
 		}
-		writeProblem(w, http.StatusUnprocessableEntity, "quote does not match the catalog offer", violations)
+		writeProblem(w, http.StatusUnprocessableEntity, "quote breaks one or more catalog rules", violations)
 		return
 	}
 

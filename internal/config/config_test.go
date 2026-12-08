@@ -91,4 +91,50 @@ func TestLoad(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("https catalog url", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("CATALOG_URL", "https://catalog.example.com/v1")
+
+		got, err := config.Load()
+
+		if err != nil || got.CatalogURL != "https://catalog.example.com/v1" {
+			t.Fatalf("expected https url to be accepted, got %q (%v)", got.CatalogURL, err)
+		}
+	})
+
+	t.Run("invalid catalog url", func(t *testing.T) {
+		for _, raw := range []string{
+			"catalog:8080",
+			"/catalog",
+			"ftp://catalog:8080",
+			"http://",
+			"http://bad host",
+		} {
+			t.Run(raw, func(t *testing.T) {
+				clearEnv(t)
+				t.Setenv("CATALOG_URL", raw)
+
+				_, err := config.Load()
+
+				if err == nil || !strings.Contains(err.Error(), "CATALOG_URL") {
+					t.Fatalf("expected error mentioning CATALOG_URL, got %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("reports every invalid variable", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("CATALOG_URL", "catalog:8080")
+		t.Setenv("REDIS_TIMEOUT", "abc")
+
+		_, err := config.Load()
+
+		for _, key := range []string{"CATALOG_URL", "REDIS_TIMEOUT"} {
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("expected error to mention %s, got %v", key, err)
+			}
+		}
+	})
 }

@@ -215,6 +215,9 @@ func TestCreateQuoteHandler(t *testing.T) {
 			t.Fatalf("expected 422, got %d", recorder.Code)
 		}
 		problem := decodeProblem(t, recorder)
+		if problem.Detail != "quote breaks one or more catalog rules" {
+			t.Fatalf("expected generic catalog rules detail, got %q", problem.Detail)
+		}
 		want := []violationDTO{
 			{Field: domain.FieldProductID, Message: domain.MsgProductInactive, Value: "p-1"},
 			{Field: domain.FieldAssistances, Message: domain.MsgAssistanceNotOffered, Value: "Guincho"},

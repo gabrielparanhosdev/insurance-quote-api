@@ -62,3 +62,35 @@ func (o offerDTO) toDomain() domain.Offer {
 		},
 	}
 }
+
+func newProductDTO(product domain.Product) productDTO {
+	return productDTO{
+		ID:        product.ID,
+		Name:      product.Name,
+		CreatedAt: product.CreatedAt,
+		Active:    product.Active,
+		Offers:    product.Offers,
+	}
+}
+
+func newOfferDTO(offer domain.Offer) offerDTO {
+	coverages := make(map[string]float64, len(offer.Coverages))
+	for name, amount := range offer.Coverages {
+		coverages[name] = amount.Float64()
+	}
+
+	return offerDTO{
+		ID:          offer.ID,
+		ProductID:   offer.ProductID,
+		Name:        offer.Name,
+		CreatedAt:   offer.CreatedAt,
+		Active:      offer.Active,
+		Coverages:   coverages,
+		Assistances: offer.Assistances,
+		MonthlyPremiumAmount: premiumRangeDTO{
+			MaxAmount:       offer.MonthlyPremiumAmount.Max.Float64(),
+			MinAmount:       offer.MonthlyPremiumAmount.Min.Float64(),
+			SuggestedAmount: offer.MonthlyPremiumAmount.Suggested.Float64(),
+		},
+	}
+}

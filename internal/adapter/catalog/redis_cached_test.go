@@ -2,8 +2,10 @@ package catalog_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 const redisTTL = 5 * time.Minute
@@ -34,8 +37,56 @@ func (f redisFixture) cached(next *countingCatalog) *catalog.RedisCached {
 	return catalog.NewRedisCached(next, f.client, redisTTL, slog.New(slog.DiscardHandler))
 }
 
+func readMockBody(t *testing.T, name string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(testsupport.ProjectPath(t, "mocks", "catalog", "__files", name))
+	if err != nil {
+		t.Fatalf("read mock body: %v", err)
+	}
+	return body
+}
+
+func assertSameJSON(t *testing.T, want, got []byte) {
+	t.Helper()
+	var wantValue, gotValue any
+	if err := json.Unmarshal(want, &wantValue); err != nil {
+		t.Fatalf("decode expected json: %v", err)
+	}
+	if err := json.Unmarshal(got, &gotValue); err != nil {
+		t.Fatalf("decode stored json: %v", err)
+	}
+	if !reflect.DeepEqual(wantValue, gotValue) {
+		t.Fatalf("expected %s, got %s", want, got)
+	}
+}
+
 func TestRedisCachedGetProduct(t *testing.T) {
 	ctx := context.Background()
+
+	t.Run("stores the catalog format", func(t *testing.T) {
+		f := newRedisFixture(t)
+		next := newCountingCatalog()
+
+		_, _ = f.cached(next).GetProduct(ctx, next.product.ID)
+
+		stored, _ := f.server.Get("catalog:v2:product:" + next.product.ID)
+		assertSameJSON(t, readMockBody(t, "products/"+next.product.ID+".json"), []byte(stored))
+	})
+
+	t.Run("reads entries in catalog format", func(t *testing.T) {
+		f := newRedisFixture(t)
+		next := newCountingCatalog()
+		_ = f.server.Set("catalog:v2:product:"+next.product.ID, string(readMockBody(t, "products/"+next.product.ID+".json")))
+
+		product, err := f.cached(next).GetProduct(ctx, next.product.ID)
+
+		if err != nil || !reflect.DeepEqual(product, next.product) {
+			t.Fatalf("expected %+v, got %+v (%v)", next.product, product, err)
+		}
+		if next.productCalls != 0 {
+			t.Fatalf("expected no catalog calls, got %d", next.productCalls)
+		}
+	})
 
 	t.Run("miss loads from catalog and stores with ttl", func(t *testing.T) {
 		f := newRedisFixture(t)
@@ -46,7 +97,7 @@ func TestRedisCachedGetProduct(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(product, next.product) {
 			t.Fatalf("expected %+v, got %+v (%v)", next.product, product, err)
 		}
-		key := "catalog:v1:product:" + next.product.ID
+		key := "catalog:v2:product:" + next.product.ID
 		if !f.server.Exists(key) {
 			t.Fatalf("expected key %s in redis", key)
 		}
@@ -117,7 +168,7 @@ func TestRedisCachedGetProduct(t *testing.T) {
 	t.Run("invalid entry is replaced", func(t *testing.T) {
 		f := newRedisFixture(t)
 		next := newCountingCatalog()
-		key := "catalog:v1:product:" + next.product.ID
+		key := "catalog:v2:product:" + next.product.ID
 		_ = f.server.Set(key, "not json")
 
 		product, err := f.cached(next).GetProduct(ctx, next.product.ID)
@@ -134,6 +185,16 @@ func TestRedisCachedGetProduct(t *testing.T) {
 func TestRedisCachedGetOffer(t *testing.T) {
 	ctx := context.Background()
 
+	t.Run("stores the catalog format", func(t *testing.T) {
+		f := newRedisFixture(t)
+		next := newCountingCatalog()
+
+		_, _ = f.cached(next).GetOffer(ctx, next.offer.ID)
+
+		stored, _ := f.server.Get("catalog:v2:offer:" + next.offer.ID)
+		assertSameJSON(t, readMockBody(t, "offers/"+next.offer.ID+".json"), []byte(stored))
+	})
+
 	t.Run("hit after miss", func(t *testing.T) {
 		f := newRedisFixture(t)
 		next := newCountingCatalog()
@@ -148,7 +209,7 @@ func TestRedisCachedGetOffer(t *testing.T) {
 		if next.offerCalls != 1 {
 			t.Fatalf("expected 1 catalog call, got %d", next.offerCalls)
 		}
-		if !f.server.Exists("catalog:v1:offer:" + next.offer.ID) {
+		if !f.server.Exists("catalog:v2:offer:" + next.offer.ID) {
 			t.Fatal("expected offer key in redis")
 		}
 	})

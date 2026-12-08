@@ -13,7 +13,7 @@ import (
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
 
-const redisKeyPrefix = "catalog:v1:"
+const redisKeyPrefix = "catalog:v2:"
 
 type RedisCached struct {
 	next   application.Catalog
@@ -27,23 +27,23 @@ func NewRedisCached(next application.Catalog, client redis.UniversalClient, ttl 
 }
 
 func (c *RedisCached) GetProduct(ctx context.Context, id string) (domain.Product, error) {
-	return readThrough(ctx, c, "product:"+id, func() (domain.Product, error) {
+	return readThrough(ctx, c, "product:"+id, newProductDTO, productDTO.toDomain, func() (domain.Product, error) {
 		return c.next.GetProduct(ctx, id)
 	})
 }
 
 func (c *RedisCached) GetOffer(ctx context.Context, id string) (domain.Offer, error) {
-	return readThrough(ctx, c, "offer:"+id, func() (domain.Offer, error) {
+	return readThrough(ctx, c, "offer:"+id, newOfferDTO, offerDTO.toDomain, func() (domain.Offer, error) {
 		return c.next.GetOffer(ctx, id)
 	})
 }
 
-func readThrough[V any](ctx context.Context, c *RedisCached, key string, load func() (V, error)) (V, error) {
+func readThrough[V, D any](ctx context.Context, c *RedisCached, key string, toDTO func(V) D, fromDTO func(D) V, load func() (V, error)) (V, error) {
 	key = redisKeyPrefix + key
 
-	var cached V
+	var cached D
 	if c.read(ctx, key, &cached) {
-		return cached, nil
+		return fromDTO(cached), nil
 	}
 
 	value, err := load()
@@ -51,7 +51,7 @@ func readThrough[V any](ctx context.Context, c *RedisCached, key string, load fu
 		var zero V
 		return zero, err
 	}
-	c.write(ctx, key, value)
+	c.write(ctx, key, toDTO(value))
 	return value, nil
 }
 
