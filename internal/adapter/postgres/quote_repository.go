@@ -12,14 +12,22 @@ import (
 )
 
 const (
+	quoteReceived = "quote.received"
+
 	insertQuote = `
-		INSERT INTO quotes (
-			product_id, offer_id, category,
-			total_monthly_premium_amount_cents, total_coverage_amount_cents,
-			coverages, assistances, customer
+		WITH inserted AS (
+			INSERT INTO quotes (
+				product_id, offer_id, category,
+				total_monthly_premium_amount_cents, total_coverage_amount_cents,
+				coverages, assistances, customer
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			RETURNING *
+		), recorded AS (
+			INSERT INTO outbox (event_type, aggregate_id, payload)
+			SELECT $9, id, to_jsonb(inserted) FROM inserted
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, created_at, updated_at`
+		SELECT id, created_at, updated_at FROM inserted`
 
 	selectQuote = `
 		SELECT
@@ -48,6 +56,7 @@ func (r *QuoteRepository) Save(ctx context.Context, quote domain.Quote) (domain.
 		quote.Coverages,
 		quote.Assistances,
 		customerRecord(quote.Customer),
+		quoteReceived,
 	).Scan(&quote.ID, &quote.CreatedAt, &quote.UpdatedAt)
 	if err != nil {
 		return domain.Quote{}, fmt.Errorf("insert quote: %w", err)
