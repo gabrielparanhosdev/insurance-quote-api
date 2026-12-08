@@ -1,0 +1,97 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+)
+
+const (
+	insertQuote = `
+		INSERT INTO quotes (
+			product_id, offer_id, category,
+			total_monthly_premium_amount_cents, total_coverage_amount_cents,
+			coverages, assistances, customer
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id, created_at, updated_at`
+
+	selectQuote = `
+		SELECT
+			id, insurance_policy_id, product_id, offer_id, category,
+			total_monthly_premium_amount_cents, total_coverage_amount_cents,
+			coverages, assistances, customer, created_at, updated_at
+		FROM quotes
+		WHERE id = $1`
+)
+
+type QuoteRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewQuoteRepository(pool *pgxpool.Pool) *QuoteRepository {
+	return &QuoteRepository{pool: pool}
+}
+
+func (r *QuoteRepository) Save(ctx context.Context, quote domain.Quote) (domain.Quote, error) {
+	err := r.pool.QueryRow(ctx, insertQuote,
+		quote.ProductID,
+		quote.OfferID,
+		quote.Category,
+		quote.TotalMonthlyPremiumAmount,
+		quote.TotalCoverageAmount,
+		quote.Coverages,
+		quote.Assistances,
+		customerRecord(quote.Customer),
+	).Scan(&quote.ID, &quote.CreatedAt, &quote.UpdatedAt)
+	if err != nil {
+		return domain.Quote{}, fmt.Errorf("insert quote: %w", err)
+	}
+	quote.CreatedAt = quote.CreatedAt.UTC()
+	quote.UpdatedAt = quote.UpdatedAt.UTC()
+	return quote, nil
+}
+
+func (r *QuoteRepository) FindByID(ctx context.Context, id int64) (domain.Quote, error) {
+	var quote domain.Quote
+	var customer customerRecord
+	err := r.pool.QueryRow(ctx, selectQuote, id).Scan(
+		&quote.ID,
+		&quote.InsurancePolicyID,
+		&quote.ProductID,
+		&quote.OfferID,
+		&quote.Category,
+		&quote.TotalMonthlyPremiumAmount,
+		&quote.TotalCoverageAmount,
+		&quote.Coverages,
+		&quote.Assistances,
+		&customer,
+		&quote.CreatedAt,
+		&quote.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Quote{}, domain.ErrQuoteNotFound
+	}
+	if err != nil {
+		return domain.Quote{}, fmt.Errorf("select quote %d: %w", id, err)
+	}
+	quote.Customer = domain.Customer(customer)
+	quote.CreatedAt = quote.CreatedAt.UTC()
+	quote.UpdatedAt = quote.UpdatedAt.UTC()
+	return quote, nil
+}
+
+type customerRecord struct {
+	DocumentNumber string `json:"document_number"`
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	Gender         string `json:"gender"`
+	DateOfBirth    string `json:"date_of_birth"`
+	Email          string `json:"email"`
+	PhoneNumber    int64  `json:"phone_number"`
+}

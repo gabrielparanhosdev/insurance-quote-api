@@ -12,18 +12,24 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/memory"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/postgres"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/config"
 )
 
 const (
-	readHeaderTimeout = 5 * time.Second
-	shutdownTimeout   = 10 * time.Second
+	readHeaderTimeout   = 5 * time.Second
+	readTimeout         = 10 * time.Second
+	writeTimeout        = 15 * time.Second
+	idleTimeout         = 60 * time.Second
+	shutdownTimeout     = 10 * time.Second
+	databasePingTimeout = 5 * time.Second
 )
 
 func main() {
@@ -46,19 +52,35 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	pool, err := newDatabasePool(cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
 	redisClient := newRedisClient(cfg)
 	defer redisClient.Close()
 
-	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           newHandler(newCatalog(cfg, redisClient, logger), docs, logger),
-		ReadHeaderTimeout: readHeaderTimeout,
-	}
+	productCatalog := newCatalog(cfg, redisClient, logger)
+	quotes := postgres.NewQuoteRepository(pool)
+
+	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	return serve(ctx, srv, logger)
+}
+
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 }
 
 func openDocs(dir string) (fs.FS, error) {
@@ -67,6 +89,21 @@ func openDocs(dir string) (fs.FS, error) {
 		return nil, fmt.Errorf("api docs: %w", err)
 	}
 	return docs, nil
+}
+
+func newDatabasePool(databaseURL string) (*pgxpool.Pool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), databasePingTimeout)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return pool, nil
 }
 
 func newRedisClient(cfg config.Config) redis.UniversalClient {
@@ -84,8 +121,7 @@ func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *sl
 	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
 }
 
-func newHandler(productCatalog application.Catalog, docs fs.FS, logger *slog.Logger) http.Handler {
-	repository := memory.NewQuoteRepository()
+func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, docs fs.FS, logger *slog.Logger) http.Handler {
 	publisher := memory.NewLogPublisher(logger)
 
 	createQuote := application.NewCreateQuote(productCatalog, repository, publisher)

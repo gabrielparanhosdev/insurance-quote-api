@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -32,6 +33,10 @@ func newQuoteHandler(creator QuoteCreator, getter QuoteGetter, logger *slog.Logg
 }
 
 func (h *quoteHandler) create(w http.ResponseWriter, r *http.Request) {
+	if !isJSON(r.Header.Get("Content-Type")) {
+		writeProblem(w, http.StatusUnsupportedMediaType, "request body must be application/json", nil)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 
 	var request quoteRequest
@@ -52,6 +57,11 @@ func (h *quoteHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Location", "/quotes/"+strconv.FormatInt(created.ID, 10))
 	writeJSON(w, http.StatusCreated, newQuoteResponse(created))
+}
+
+func isJSON(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mediaType == "application/json"
 }
 
 func (h *quoteHandler) writeCreateError(w http.ResponseWriter, r *http.Request, err error) {

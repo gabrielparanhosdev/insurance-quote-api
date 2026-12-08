@@ -11,8 +11,8 @@ type customerDTO struct {
 	Name           string `json:"name" validate:"required"`
 	Type           string `json:"type" validate:"required"`
 	Gender         string `json:"gender" validate:"required"`
-	DateOfBirth    string `json:"date_of_birth" validate:"required"`
-	Email          string `json:"email" validate:"required"`
+	DateOfBirth    string `json:"date_of_birth" validate:"required,datetime=2006-01-02"`
+	Email          string `json:"email" validate:"required,email"`
 	PhoneNumber    int64  `json:"phone_number" validate:"required"`
 }
 

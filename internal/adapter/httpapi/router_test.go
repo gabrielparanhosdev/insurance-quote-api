@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -27,6 +28,12 @@ func newTestRouter(t *testing.T) http.Handler {
 	return NewRouter(&fakeCreator{}, getter, testDocs, discardLogger())
 }
 
+var securityHeaders = map[string]string{
+	"Cache-Control":           "no-store",
+	"Content-Security-Policy": "frame-ancestors 'none'",
+	"X-Content-Type-Options":  "nosniff",
+}
+
 func TestRouter(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -43,6 +50,7 @@ func TestRouter(t *testing.T) {
 		{name: "list quotes not supported", method: http.MethodGet, path: "/quotes", wantStatus: http.StatusMethodNotAllowed},
 		{name: "delete quote not supported", method: http.MethodDelete, path: "/quotes/22345", wantStatus: http.StatusMethodNotAllowed},
 		{name: "unknown path", method: http.MethodGet, path: "/policies", wantStatus: http.StatusNotFound},
+		{name: "docs page", method: http.MethodGet, path: "/docs/", wantStatus: http.StatusOK},
 	}
 
 	router := newTestRouter(t)
@@ -50,11 +58,19 @@ func TestRouter(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
+			if tt.body != nil {
+				request.Header.Set("Content-Type", "application/json")
+			}
 
 			router.ServeHTTP(recorder, request)
 
 			if recorder.Code != tt.wantStatus {
 				t.Fatalf("%s %s = %d, want %d", tt.method, tt.path, recorder.Code, tt.wantStatus)
+			}
+			for name, want := range securityHeaders {
+				if got := recorder.Header().Get(name); got != want {
+					t.Errorf("%s %s header %s = %q, want %q", tt.method, tt.path, name, got, want)
+				}
 			}
 		})
 	}
@@ -122,6 +138,25 @@ func TestDocsServeProjectFiles(t *testing.T) {
 
 		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), want) {
 			t.Fatalf("GET %s = %d, expected body with %q", path, recorder.Code, want)
+		}
+	}
+}
+
+func TestDocsPagePinsExternalAssets(t *testing.T) {
+	page, err := os.ReadFile(testsupport.ProjectPath(t, "api", "index.html"))
+	if err != nil {
+		t.Fatalf("read docs page: %v", err)
+	}
+	external := regexp.MustCompile(`<(?:script|link)\b[^>]*\b(?:src|href)="https://[^"]*"[^>]*>`)
+
+	tags := external.FindAllString(string(page), -1)
+
+	if len(tags) == 0 {
+		t.Fatal("expected external assets in the docs page")
+	}
+	for _, tag := range tags {
+		if !regexp.MustCompile(`\bintegrity="sha384-[A-Za-z0-9+/]+={0,2}"`).MatchString(tag) || !strings.Contains(tag, `crossorigin="anonymous"`) {
+			t.Errorf("expected sha384 integrity and crossorigin on %s", tag)
 		}
 	}
 }

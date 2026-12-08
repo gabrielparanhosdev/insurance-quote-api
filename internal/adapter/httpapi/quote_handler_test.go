@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,6 +98,10 @@ func payloadWithout(t *testing.T, fields ...string) []byte {
 func payloadWith(t *testing.T, field string, value any) []byte {
 	t.Helper()
 	payload := decodePayload(t)
+	if nested, ok := strings.CutPrefix(field, "customer."); ok {
+		payload["customer"].(map[string]any)[nested] = value
+		return encodePayload(t, payload)
+	}
 	payload[field] = value
 	return encodePayload(t, payload)
 }
@@ -105,6 +110,7 @@ func postQuote(t *testing.T, creator *fakeCreator, body []byte) *httptest.Respon
 	t.Helper()
 	handler := newQuoteHandler(creator, &fakeGetter{}, discardLogger())
 	request := httptest.NewRequest(http.MethodPost, "/quotes", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.create(recorder, request)
 	return recorder
@@ -186,6 +192,68 @@ func TestCreateQuoteHandler(t *testing.T) {
 		}
 		if len(creator.received) != 0 {
 			t.Fatalf("expected use case not called, got %v", creator.received)
+		}
+	})
+
+	t.Run("invalid customer formats", func(t *testing.T) {
+		for _, tt := range []struct {
+			field, value, message string
+		}{
+			{field: "customer.email", value: "john.wick", message: msgInvalidEmail},
+			{field: "customer.email", value: "john@", message: msgInvalidEmail},
+			{field: "customer.date_of_birth", value: "02/05/1973", message: msgInvalidDate},
+			{field: "customer.date_of_birth", value: "1973-13-02", message: msgInvalidDate},
+			{field: "customer.date_of_birth", value: "1973-5-2", message: msgInvalidDate},
+		} {
+			t.Run(tt.value, func(t *testing.T) {
+				creator := &fakeCreator{}
+
+				recorder := postQuote(t, creator, payloadWith(t, tt.field, tt.value))
+
+				if recorder.Code != http.StatusBadRequest {
+					t.Fatalf("expected 400, got %d: %s", recorder.Code, recorder.Body)
+				}
+				want := []violationDTO{{Field: tt.field, Message: tt.message}}
+				if got := decodeProblem(t, recorder).Violations; !slices.Equal(got, want) {
+					t.Fatalf("expected %v, got %v", want, got)
+				}
+				if len(creator.received) != 0 {
+					t.Fatalf("expected use case not called, got %v", creator.received)
+				}
+			})
+		}
+	})
+
+	t.Run("content type must be json", func(t *testing.T) {
+		for _, tt := range []struct {
+			contentType string
+			wantStatus  int
+		}{
+			{contentType: "", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "application/xml", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "application/json-patch+json", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "application/json", wantStatus: http.StatusCreated},
+			{contentType: "Application/JSON; charset=utf-8", wantStatus: http.StatusCreated},
+		} {
+			t.Run(cmp.Or(tt.contentType, "missing"), func(t *testing.T) {
+				creator := &fakeCreator{}
+				handler := newQuoteHandler(creator, &fakeGetter{}, discardLogger())
+				request := httptest.NewRequest(http.MethodPost, "/quotes", bytes.NewReader(readPayload(t)))
+				request.Header.Set("Content-Type", tt.contentType)
+				recorder := httptest.NewRecorder()
+
+				handler.create(recorder, request)
+
+				if recorder.Code != tt.wantStatus {
+					t.Fatalf("expected %d, got %d: %s", tt.wantStatus, recorder.Code, recorder.Body)
+				}
+				if tt.wantStatus == http.StatusUnsupportedMediaType {
+					if decodeProblem(t, recorder).Status != http.StatusUnsupportedMediaType || len(creator.received) != 0 {
+						t.Fatalf("expected 415 problem without calling the use case, got %s", recorder.Body)
+					}
+				}
+			})
 		}
 	})
 

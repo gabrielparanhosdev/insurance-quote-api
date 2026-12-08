@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -57,12 +58,14 @@ func TestContract(t *testing.T) {
 		creator         *fakeCreator
 		getter          *fakeGetter
 		validateRequest bool
+		contentType     string
 		wantStatus      int
 	}{
 		{name: "health", method: http.MethodGet, path: "/health", validateRequest: true, wantStatus: http.StatusOK},
 		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), validateRequest: true, wantStatus: http.StatusCreated},
 		{name: "create quote with malformed body", method: http.MethodPost, path: "/quotes", body: []byte(`{"product_id": `), wantStatus: http.StatusBadRequest},
 		{name: "create quote missing required fields", method: http.MethodPost, path: "/quotes", body: []byte(`{}`), wantStatus: http.StatusBadRequest},
+		{name: "create quote with unsupported media type", method: http.MethodPost, path: "/quotes", body: readPayload(t), contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType},
 		{name: "create quote breaking rules", method: http.MethodPost, path: "/quotes", body: readPayload(t), creator: &fakeCreator{err: validationErr}, validateRequest: true, wantStatus: http.StatusUnprocessableEntity},
 		{name: "create quote unexpected error", method: http.MethodPost, path: "/quotes", body: readPayload(t), creator: &fakeCreator{err: errors.New("boom")}, validateRequest: true, wantStatus: http.StatusInternalServerError},
 		{name: "get quote", method: http.MethodGet, path: "/quotes/22345", validateRequest: true, wantStatus: http.StatusOK},
@@ -85,7 +88,7 @@ func TestContract(t *testing.T) {
 
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
 			if tt.body != nil {
-				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Content-Type", cmp.Or(tt.contentType, "application/json"))
 			}
 			recorder := httptest.NewRecorder()
 			api.ServeHTTP(recorder, request)
