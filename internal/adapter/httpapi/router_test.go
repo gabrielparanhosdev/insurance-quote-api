@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -134,6 +135,25 @@ func TestDocsServeProjectFiles(t *testing.T) {
 
 		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), want) {
 			t.Fatalf("GET %s = %d, expected body with %q", path, recorder.Code, want)
+		}
+	}
+}
+
+func TestDocsPagePinsExternalAssets(t *testing.T) {
+	page, err := os.ReadFile(testsupport.ProjectPath(t, "api", "index.html"))
+	if err != nil {
+		t.Fatalf("read docs page: %v", err)
+	}
+	external := regexp.MustCompile(`<(?:script|link)\b[^>]*\b(?:src|href)="https://[^"]*"[^>]*>`)
+
+	tags := external.FindAllString(string(page), -1)
+
+	if len(tags) == 0 {
+		t.Fatal("expected external assets in the docs page")
+	}
+	for _, tag := range tags {
+		if !regexp.MustCompile(`\bintegrity="sha384-[A-Za-z0-9+/]+={0,2}"`).MatchString(tag) || !strings.Contains(tag, `crossorigin="anonymous"`) {
+			t.Errorf("expected sha384 integrity and crossorigin on %s", tag)
 		}
 	}
 }
