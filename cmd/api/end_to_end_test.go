@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,10 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -31,6 +34,7 @@ const (
 
 type api struct {
 	baseURL     string
+	databaseURL string
 	rabbitmqURL string
 	stop        func() error
 }
@@ -105,7 +109,8 @@ func startAPI(t *testing.T) api {
 	t.Setenv("API_DOCS_DIR", testsupport.ProjectPath(t, "api"))
 	t.Setenv("CATALOG_URL", startCatalog(t))
 	t.Setenv("REDIS_ADDR", startRedis(t))
-	t.Setenv("DATABASE_URL", testsupport.StartPostgres(t))
+	databaseURL := testsupport.StartPostgres(t)
+	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("RABBITMQ_URL", rabbitmqURL)
 	t.Setenv("OUTBOX_POLL_INTERVAL", "100ms")
 
@@ -118,6 +123,7 @@ func startAPI(t *testing.T) api {
 	}()
 	started := api{
 		baseURL:     "http://127.0.0.1:" + port,
+		databaseURL: databaseURL,
 		rabbitmqURL: rabbitmqURL,
 		stop: sync.OnceValue(func() error {
 			cancel()
@@ -244,6 +250,50 @@ func eventually(t *testing.T, what string, condition func() bool) {
 	}
 }
 
+func issuePolicy(t *testing.T, channel *amqp.Channel, quoteID, policyID int64) {
+	t.Helper()
+	err := channel.PublishWithContext(context.Background(), "insurance.events", "policy.issued", false, false, amqp.Publishing{
+		ContentType: "application/json",
+		MessageId:   fmt.Sprintf("policy-%d", policyID),
+		Body:        fmt.Appendf(nil, `{"policy_id":%d,"quote_id":%d,"issued_at":"2026-12-08T10:00:00Z"}`, policyID, quoteID),
+	})
+	if err != nil {
+		t.Fatalf("publish policy.issued: %v", err)
+	}
+}
+
+func pending(t *testing.T, channel *amqp.Channel, queue string) int {
+	t.Helper()
+	declared, err := channel.QueueDeclarePassive(queue, true, false, false, false, nil)
+	if err != nil {
+		t.Fatalf("inspect %s: %v", queue, err)
+	}
+	return declared.Messages
+}
+
+func lockQuote(t *testing.T, databaseURL string, id int64) (pgx.Tx, func() int) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatalf("connect to the database: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+	tx, err := conn.Begin(ctx)
+	if err == nil {
+		_, err = tx.Exec(ctx, "SELECT 1 FROM quotes WHERE id = $1 FOR UPDATE", id)
+	}
+	if err != nil {
+		t.Fatalf("lock quote %d: %v", id, err)
+	}
+	waiting := func() int {
+		var count int
+		_ = tx.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'").Scan(&count)
+		return count
+	}
+	return tx, waiting
+}
+
 func TestEndToEnd(t *testing.T) {
 	app := startAPI(t)
 
@@ -261,14 +311,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 
 		policyID := int64(756969)
-		err := channel.PublishWithContext(context.Background(), "insurance.events", "policy.issued", false, false, amqp.Publishing{
-			ContentType: "application/json",
-			MessageId:   "019b0f6e-5c00-7000-8000-000000000003",
-			Body:        fmt.Appendf(nil, `{"policy_id":%d,"quote_id":%d,"issued_at":"2026-12-08T10:00:00Z"}`, policyID, created.ID),
-		})
-		if err != nil {
-			t.Fatalf("publish policy.issued: %v", err)
-		}
+		issuePolicy(t, channel, created.ID, policyID)
 
 		var attached quote
 		eventually(t, "the policy on the quote", func() bool {
@@ -278,20 +321,76 @@ func TestEndToEnd(t *testing.T) {
 		if *attached.InsurancePolicyID != policyID {
 			t.Fatalf("expected policy %d on quote %d, got %d", policyID, created.ID, *attached.InsurancePolicyID)
 		}
-		if dead, err := channel.QueueDeclarePassive("policy.issued.dlq", true, false, false, false, nil); err != nil || dead.Messages != 0 {
-			t.Fatalf("expected nothing dead lettered, got %d (%v)", dead.Messages, err)
+		if dead := pending(t, channel, "policy.issued.dlq"); dead != 0 {
+			t.Fatalf("expected nothing dead lettered, got %d", dead)
 		}
 	})
 
-	t.Run("stops cleanly when the context is canceled", func(t *testing.T) {
-		if err := app.stop(); err != nil {
-			t.Fatalf("expected a clean stop, got %v", err)
+	t.Run("fails to start when the broker is unreachable", func(t *testing.T) {
+		t.Setenv("RABBITMQ_URL", unreachableBroker)
+
+		if err := runBriefly(t); err == nil || !strings.Contains(err.Error(), "rabbitmq: dial") {
+			t.Fatalf("expected a rabbitmq dial error, got %v", err)
 		}
-		if app.healthy() {
-			t.Fatal("expected the server to be closed after stopping")
+	})
+
+	t.Run("fails to start when the port is taken", func(t *testing.T) {
+		listener, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatalf("take a port: %v", err)
 		}
-		if app.consuming(t) {
-			t.Fatal("expected the consumer gone after stopping")
+		defer listener.Close()
+		t.Setenv("PORT", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+
+		started := time.Now()
+		err = runBriefly(t)
+
+		var listenErr *net.OpError
+		if !errors.As(err, &listenErr) || listenErr.Op != "listen" {
+			t.Fatalf("expected a listen error, got %v", err)
+		}
+		if elapsed := time.Since(started); elapsed > eventTimeout {
+			t.Fatalf("expected the relay and the consumer stopped right away, took %s", elapsed)
+		}
+	})
+
+	t.Run("finishes the policy in flight before stopping", func(t *testing.T) {
+		ctx := context.Background()
+		channel := app.channel(t)
+		created := app.createQuote(t)
+		lock, waiting := lockQuote(t, app.databaseURL, created.ID)
+		policyID := int64(756970)
+		issuePolicy(t, channel, created.ID, policyID)
+		eventually(t, "the consumer waiting on the locked quote", func() bool { return waiting() == 1 })
+
+		stopped := make(chan error, 1)
+		go func() { stopped <- app.stop() }()
+		select {
+		case err := <-stopped:
+			t.Fatalf("expected stop to wait for the policy in flight, it returned %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if err := lock.Commit(ctx); err != nil {
+			t.Fatalf("release quote %d: %v", created.ID, err)
+		}
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Fatalf("expected a clean stop, got %v", err)
+			}
+		case <-time.After(eventTimeout):
+			t.Fatalf("expected the api stopped within %s", eventTimeout)
+		}
+
+		var attached int64
+		if err := lock.Conn().QueryRow(ctx, "SELECT insurance_policy_id FROM quotes WHERE id = $1", created.ID).Scan(&attached); err != nil || attached != policyID {
+			t.Fatalf("expected policy %d on quote %d, got %d (%v)", policyID, created.ID, attached, err)
+		}
+		if queued, dead := pending(t, channel, "policy.issued"), pending(t, channel, "policy.issued.dlq"); queued != 0 || dead != 0 {
+			t.Fatalf("expected the policy acked, got %d queued and %d dead lettered", queued, dead)
+		}
+		if app.healthy() || app.consuming(t) {
+			t.Fatal("expected the server and the consumer gone after stopping")
 		}
 	})
 }
