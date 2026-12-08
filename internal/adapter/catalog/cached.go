@@ -6,14 +6,18 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
 
 type Cached struct {
-	next     application.Catalog
-	products *ttlCache[domain.Product]
-	offers   *ttlCache[domain.Offer]
+	next         application.Catalog
+	products     *ttlCache[domain.Product]
+	offers       *ttlCache[domain.Offer]
+	productLoads singleflight.Group
+	offerLoads   singleflight.Group
 }
 
 func NewCached(next application.Catalog, ttl time.Duration) *Cached {
@@ -25,29 +29,47 @@ func NewCached(next application.Catalog, ttl time.Duration) *Cached {
 }
 
 func (c *Cached) GetProduct(ctx context.Context, id string) (domain.Product, error) {
-	if product, ok := c.products.get(id); ok {
-		return product, nil
-	}
-
-	product, err := c.next.GetProduct(ctx, id)
-	if err != nil {
-		return domain.Product{}, err
-	}
-	c.products.set(id, product)
-	return product, nil
+	return loadShared(ctx, c.products, &c.productLoads, id, func(ctx context.Context) (domain.Product, error) {
+		return c.next.GetProduct(ctx, id)
+	})
 }
 
 func (c *Cached) GetOffer(ctx context.Context, id string) (domain.Offer, error) {
-	if offer, ok := c.offers.get(id); ok {
-		return offer, nil
+	return loadShared(ctx, c.offers, &c.offerLoads, id, func(ctx context.Context) (domain.Offer, error) {
+		return c.next.GetOffer(ctx, id)
+	})
+}
+
+func loadShared[V any](
+	ctx context.Context,
+	cache *ttlCache[V],
+	loads *singleflight.Group,
+	id string,
+	load func(context.Context) (V, error),
+) (V, error) {
+	var zero V
+	if value, ok := cache.get(id); ok {
+		return value, nil
 	}
 
-	offer, err := c.next.GetOffer(ctx, id)
-	if err != nil {
-		return domain.Offer{}, err
+	result := loads.DoChan(id, func() (any, error) {
+		value, err := load(context.WithoutCancel(ctx))
+		if err != nil {
+			return nil, err
+		}
+		cache.set(id, value)
+		return value, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case shared := <-result:
+		if shared.Err != nil {
+			return zero, shared.Err
+		}
+		return cache.clone(shared.Val.(V)), nil
 	}
-	c.offers.set(id, offer)
-	return offer, nil
 }
 
 func cloneProduct(product domain.Product) domain.Product {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -205,5 +207,121 @@ func TestCachedIsolatesStoredValues(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("expected cached offer untouched %+v, got %+v", want, got)
 		}
+	})
+}
+
+type gatedCatalog struct {
+	product      domain.Product
+	offer        domain.Offer
+	release      chan struct{}
+	productCalls atomic.Int32
+	offerCalls   atomic.Int32
+}
+
+func newGatedCatalog() *gatedCatalog {
+	_, product, offer := domaintest.ValidScenario()
+	return &gatedCatalog{product: product, offer: offer, release: make(chan struct{})}
+}
+
+func (c *gatedCatalog) GetProduct(ctx context.Context, _ string) (domain.Product, error) {
+	c.productCalls.Add(1)
+	<-c.release
+	if err := ctx.Err(); err != nil {
+		return domain.Product{}, err
+	}
+	return c.product, nil
+}
+
+func (c *gatedCatalog) GetOffer(ctx context.Context, _ string) (domain.Offer, error) {
+	c.offerCalls.Add(1)
+	<-c.release
+	if err := ctx.Err(); err != nil {
+		return domain.Offer{}, err
+	}
+	return c.offer, nil
+}
+
+func TestCachedSharesConcurrentLoads(t *testing.T) {
+	const callers = 10
+	ctx := context.Background()
+
+	t.Run("product", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := newGatedCatalog()
+			cached := catalog.NewCached(next, cacheTTL)
+			products := make([]domain.Product, callers)
+			var wg sync.WaitGroup
+			for i := range callers {
+				wg.Go(func() { products[i], _ = cached.GetProduct(ctx, next.product.ID) })
+			}
+
+			synctest.Wait()
+			close(next.release)
+			wg.Wait()
+
+			if calls := next.productCalls.Load(); calls != 1 {
+				t.Fatalf("expected 1 call to the catalog for %d callers, got %d", callers, calls)
+			}
+			products[0].Offers[0] = "changed by one caller"
+			_, want, _ := domaintest.ValidScenario()
+			if !reflect.DeepEqual(products[1], want) {
+				t.Fatalf("expected each caller to get its own copy %+v, got %+v", want, products[1])
+			}
+		})
+	})
+
+	t.Run("offer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := newGatedCatalog()
+			cached := catalog.NewCached(next, cacheTTL)
+			offers := make([]domain.Offer, callers)
+			var wg sync.WaitGroup
+			for i := range callers {
+				wg.Go(func() { offers[i], _ = cached.GetOffer(ctx, next.offer.ID) })
+			}
+
+			synctest.Wait()
+			close(next.release)
+			wg.Wait()
+
+			if calls := next.offerCalls.Load(); calls != 1 {
+				t.Fatalf("expected 1 call to the catalog for %d callers, got %d", callers, calls)
+			}
+			offers[0].Assistances[0] = "changed by one caller"
+			_, _, want := domaintest.ValidScenario()
+			if !reflect.DeepEqual(offers[1], want) {
+				t.Fatalf("expected each caller to get its own copy %+v, got %+v", want, offers[1])
+			}
+		})
+	})
+
+	t.Run("caller that gives up does not cancel the others", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := newGatedCatalog()
+			cached := catalog.NewCached(next, cacheTTL)
+			impatient, cancel := context.WithCancel(ctx)
+			var impatientErr, patientErr error
+			var patient domain.Product
+			var wg sync.WaitGroup
+			wg.Go(func() { _, impatientErr = cached.GetProduct(impatient, next.product.ID) })
+			synctest.Wait()
+			wg.Go(func() { patient, patientErr = cached.GetProduct(ctx, next.product.ID) })
+			synctest.Wait()
+
+			cancel()
+			synctest.Wait()
+			close(next.release)
+			wg.Wait()
+
+			if !errors.Is(impatientErr, context.Canceled) {
+				t.Fatalf("expected context.Canceled for the caller that gave up, got %v", impatientErr)
+			}
+			if patientErr != nil || !reflect.DeepEqual(patient, next.product) {
+				t.Fatalf("expected product for the patient caller, got %+v (%v)", patient, patientErr)
+			}
+			if calls := next.productCalls.Load(); calls != 1 {
+				t.Fatalf("expected 1 call to the catalog, got %d", calls)
+			}
+		})
 	})
 }
