@@ -25,6 +25,9 @@ import (
 
 const (
 	readHeaderTimeout   = 5 * time.Second
+	readTimeout         = 10 * time.Second
+	writeTimeout        = 15 * time.Second
+	idleTimeout         = 60 * time.Second
 	shutdownTimeout     = 10 * time.Second
 	databasePingTimeout = 5 * time.Second
 )
@@ -61,16 +64,23 @@ func run(logger *slog.Logger) error {
 	productCatalog := newCatalog(cfg, redisClient, logger)
 	quotes := postgres.NewQuoteRepository(pool)
 
-	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           newHandler(productCatalog, quotes, docs, logger),
-		ReadHeaderTimeout: readHeaderTimeout,
-	}
+	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	return serve(ctx, srv, logger)
+}
+
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 }
 
 func openDocs(dir string) (fs.FS, error) {
