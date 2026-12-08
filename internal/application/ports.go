@@ -17,5 +17,9 @@ type QuoteRepository interface {
 }
 
 type EventPublisher interface {
-	PublishQuoteReceived(ctx context.Context, quote domain.Quote) error
+	PublishQuoteReceived(ctx context.Context, event domain.QuoteReceived) error
+}
+
+type Outbox interface {
+	RelayQuoteReceived(ctx context.Context, limit int, publish func(context.Context, domain.QuoteReceived) error) (int, error)
 }

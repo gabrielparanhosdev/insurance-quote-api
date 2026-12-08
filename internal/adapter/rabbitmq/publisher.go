@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
@@ -19,28 +18,40 @@ const (
 	connectionName = "insurance-quote-api"
 	exchangeName   = "insurance.events"
 	quoteReceived  = "quote.received"
-	dialTimeout    = 5 * time.Second
 )
 
 var errNotConfirmed = errors.New("broker refused the message")
 
 type Publisher struct {
 	url     string
+	timeout time.Duration
 	mu      sync.Mutex
 	conn    *amqp.Connection
 	channel *amqp.Channel
 }
 
-func NewPublisher(url string) (*Publisher, error) {
-	p := &Publisher{url: url}
+type envelope struct {
+	id         string
+	eventType  string
+	occurredAt time.Time
+	payload    any
+}
+
+func NewPublisher(url string, timeout time.Duration) (*Publisher, error) {
+	p := &Publisher{url: url, timeout: timeout}
 	if err := p.connect(); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-func (p *Publisher) PublishQuoteReceived(ctx context.Context, quote domain.Quote) error {
-	return p.publish(ctx, quoteReceived, newQuoteMessage(quote))
+func (p *Publisher) PublishQuoteReceived(ctx context.Context, event domain.QuoteReceived) error {
+	return p.publish(ctx, envelope{
+		id:         event.ID,
+		eventType:  quoteReceived,
+		occurredAt: event.OccurredAt,
+		payload:    newQuoteMessage(event.Quote),
+	})
 }
 
 func (p *Publisher) Close() error {
@@ -53,7 +64,7 @@ func (p *Publisher) connect() error {
 	properties := amqp.NewConnectionProperties()
 	properties.SetClientConnectionName(connectionName)
 	conn, err := amqp.DialConfig(p.url, amqp.Config{
-		Dial:       amqp.DefaultDial(dialTimeout),
+		Dial:       amqp.DefaultDial(p.timeout),
 		Properties: properties,
 	})
 	if err != nil {
@@ -95,45 +106,56 @@ func declareTopology(channel *amqp.Channel) error {
 	return nil
 }
 
-func (p *Publisher) publish(ctx context.Context, eventType string, payload any) error {
-	body, err := json.Marshal(payload)
+func (p *Publisher) publish(ctx context.Context, message envelope) error {
+	body, err := json.Marshal(message.payload)
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", eventType, err)
+		return fmt.Errorf("encode: %w", err)
 	}
 
-	confirmation, err := p.send(ctx, eventType, body)
+	ctx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
+
+	confirmation, err := p.send(ctx, message, body)
 	if err != nil {
 		return err
 	}
 
 	acked, err := confirmation.WaitContext(ctx)
 	if err != nil || !acked {
-		return fmt.Errorf("publish %s: not confirmed: %w", eventType, cmp.Or(err, errNotConfirmed))
+		return fmt.Errorf("not confirmed: %w", cmp.Or(err, errNotConfirmed))
 	}
 	return nil
 }
 
-func (p *Publisher) send(ctx context.Context, eventType string, body []byte) (*amqp.DeferredConfirmation, error) {
+func (p *Publisher) send(ctx context.Context, message envelope, body []byte) (*amqp.DeferredConfirmation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.channel.IsClosed() {
-		_ = p.conn.Close()
-		if err := p.connect(); err != nil {
-			return nil, fmt.Errorf("publish %s: reconnect: %w", eventType, err)
-		}
+	if err := p.ensureConnected(); err != nil {
+		return nil, err
 	}
 
-	confirmation, err := p.channel.PublishWithDeferredConfirmWithContext(ctx, exchangeName, eventType, false, false, amqp.Publishing{
+	confirmation, err := p.channel.PublishWithDeferredConfirmWithContext(ctx, exchangeName, message.eventType, false, false, amqp.Publishing{
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
-		MessageId:    uuid.NewString(),
-		Type:         eventType,
-		Timestamp:    time.Now().UTC(),
+		MessageId:    message.id,
+		Type:         message.eventType,
+		Timestamp:    message.occurredAt,
 		Body:         body,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("publish %s: %w", eventType, err)
+		return nil, fmt.Errorf("send: %w", err)
 	}
 	return confirmation, nil
+}
+
+func (p *Publisher) ensureConnected() error {
+	if !p.channel.IsClosed() {
+		return nil
+	}
+	_ = p.conn.Close()
+	if err := p.connect(); err != nil {
+		return fmt.Errorf("reconnect: %w", err)
+	}
+	return nil
 }

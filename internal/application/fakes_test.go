@@ -51,14 +51,42 @@ func (f *fakeRepository) Save(_ context.Context, quote domain.Quote) (domain.Quo
 }
 
 type fakePublisher struct {
-	published []domain.Quote
+	published []domain.QuoteReceived
 	err       error
+	block     bool
 }
 
-func (f *fakePublisher) PublishQuoteReceived(_ context.Context, quote domain.Quote) error {
+func (f *fakePublisher) PublishQuoteReceived(ctx context.Context, event domain.QuoteReceived) error {
+	if f.block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if f.err != nil {
 		return f.err
 	}
-	f.published = append(f.published, quote)
+	f.published = append(f.published, event)
 	return nil
+}
+
+type fakeOutbox struct {
+	pending []domain.QuoteReceived
+	limits  []int
+	err     error
+}
+
+func (f *fakeOutbox) RelayQuoteReceived(ctx context.Context, limit int, publish func(context.Context, domain.QuoteReceived) error) (int, error) {
+	f.limits = append(f.limits, limit)
+	if f.err != nil {
+		return 0, f.err
+	}
+	relayed := 0
+	for relayed < limit && relayed < len(f.pending) {
+		if err := publish(ctx, f.pending[relayed]); err != nil {
+			f.pending = f.pending[relayed:]
+			return relayed, err
+		}
+		relayed++
+	}
+	f.pending = f.pending[relayed:]
+	return relayed, nil
 }

@@ -16,7 +16,6 @@ type fixture struct {
 	quote      domain.Quote
 	catalog    *fakeCatalog
 	repository *fakeRepository
-	publisher  *fakePublisher
 }
 
 func newFixture() fixture {
@@ -25,12 +24,11 @@ func newFixture() fixture {
 		quote:      quote,
 		catalog:    &fakeCatalog{product: product, offer: offer},
 		repository: &fakeRepository{},
-		publisher:  &fakePublisher{},
 	}
 }
 
 func (f fixture) execute() (domain.Quote, error) {
-	useCase := application.NewCreateQuote(f.catalog, f.repository, f.publisher)
+	useCase := application.NewCreateQuote(f.catalog, f.repository)
 	return useCase.Execute(context.Background(), f.quote)
 }
 
@@ -48,9 +46,6 @@ func TestCreateQuote(t *testing.T) {
 	if len(f.repository.saved) != 1 {
 		t.Fatalf("expected 1 saved quote, got %d", len(f.repository.saved))
 	}
-	if len(f.publisher.published) != 1 || f.publisher.published[0].ID != created.ID {
-		t.Fatalf("expected published quote with ID %d, got %v", created.ID, f.publisher.published)
-	}
 }
 
 func TestCreateQuoteFailures(t *testing.T) {
@@ -64,7 +59,6 @@ func TestCreateQuoteFailures(t *testing.T) {
 			t.Fatalf("expected infra error, got %v", err)
 		}
 		assertNothingSaved(t, f)
-		assertNothingPublished(t, f)
 	})
 
 	t.Run("catalog fails on offer", func(t *testing.T) {
@@ -77,7 +71,6 @@ func TestCreateQuoteFailures(t *testing.T) {
 			t.Fatalf("expected infra error, got %v", err)
 		}
 		assertNothingSaved(t, f)
-		assertNothingPublished(t, f)
 	})
 
 	t.Run("product not found", func(t *testing.T) {
@@ -90,7 +83,6 @@ func TestCreateQuoteFailures(t *testing.T) {
 			{Field: domain.FieldProductID, Message: domain.MsgProductNotFound, Value: f.quote.ProductID},
 		})
 		assertNothingSaved(t, f)
-		assertNothingPublished(t, f)
 	})
 
 	t.Run("offer not found", func(t *testing.T) {
@@ -103,7 +95,6 @@ func TestCreateQuoteFailures(t *testing.T) {
 			{Field: domain.FieldOfferID, Message: domain.MsgOfferNotFound, Value: f.quote.OfferID},
 		})
 		assertNothingSaved(t, f)
-		assertNothingPublished(t, f)
 	})
 
 	t.Run("invalid quote", func(t *testing.T) {
@@ -117,7 +108,6 @@ func TestCreateQuoteFailures(t *testing.T) {
 			t.Fatalf("expected ValidationError, got %v", err)
 		}
 		assertNothingSaved(t, f)
-		assertNothingPublished(t, f)
 	})
 
 	t.Run("repository fails", func(t *testing.T) {
@@ -128,21 +118,6 @@ func TestCreateQuoteFailures(t *testing.T) {
 
 		if !errors.Is(err, errInfra) {
 			t.Fatalf("expected infra error, got %v", err)
-		}
-		assertNothingPublished(t, f)
-	})
-
-	t.Run("publisher fails", func(t *testing.T) {
-		f := newFixture()
-		f.publisher.err = errInfra
-
-		_, err := f.execute()
-
-		if !errors.Is(err, errInfra) {
-			t.Fatalf("expected infra error, got %v", err)
-		}
-		if len(f.repository.saved) != 1 {
-			t.Fatalf("expected quote saved before publish, got %d", len(f.repository.saved))
 		}
 	})
 }
@@ -162,12 +137,5 @@ func assertNothingSaved(t *testing.T, f fixture) {
 	t.Helper()
 	if len(f.repository.saved) != 0 {
 		t.Fatalf("expected nothing saved, got %v", f.repository.saved)
-	}
-}
-
-func assertNothingPublished(t *testing.T, f fixture) {
-	t.Helper()
-	if len(f.publisher.published) != 0 {
-		t.Fatalf("expected nothing published, got %v", f.publisher.published)
 	}
 }

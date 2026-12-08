@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/testcontainers/testcontainers-go"
 	tcrabbitmq "github.com/testcontainers/testcontainers-go/modules/rabbitmq"
@@ -28,6 +28,8 @@ const (
 	rabbitmqImage = "rabbitmq:4.4.1-management-alpine"
 	exchange      = "insurance.events"
 	queue         = "quote.received"
+	eventID       = "019b0f6e-5c00-7000-8000-000000000001"
+	timeout       = 5 * time.Second
 )
 
 type broker struct {
@@ -128,7 +130,12 @@ func (b broker) channel(t *testing.T, vhost string) *amqp.Channel {
 
 func (b broker) publisher(t *testing.T, vhost string) *rabbitmq.Publisher {
 	t.Helper()
-	publisher, err := rabbitmq.NewPublisher(b.url + "/" + vhost)
+	return b.publisherWithTimeout(t, vhost, timeout)
+}
+
+func (b broker) publisherWithTimeout(t *testing.T, vhost string, timeout time.Duration) *rabbitmq.Publisher {
+	t.Helper()
+	publisher, err := rabbitmq.NewPublisher(b.url+"/"+vhost, timeout)
 	if err != nil {
 		t.Fatalf("new publisher: %v", err)
 	}
@@ -142,6 +149,10 @@ func storedQuote() domain.Quote {
 	quote.CreatedAt = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	quote.UpdatedAt = quote.CreatedAt
 	return quote
+}
+
+func received(quote domain.Quote) domain.QuoteReceived {
+	return domain.QuoteReceived{ID: eventID, OccurredAt: quote.CreatedAt, Quote: quote}
 }
 
 func waitUntil(t *testing.T, condition func() bool) {
@@ -207,7 +218,7 @@ func TestPublisher(t *testing.T) {
 		vhost := b.vhost(t)
 		b.publisher(t, vhost)
 
-		again, err := rabbitmq.NewPublisher(b.url + "/" + vhost)
+		again, err := rabbitmq.NewPublisher(b.url+"/"+vhost, timeout)
 		if err != nil {
 			t.Fatalf("expected idempotent topology, got %v", err)
 		}
@@ -217,9 +228,8 @@ func TestPublisher(t *testing.T) {
 	t.Run("publishes quote.received as a persistent json message", func(t *testing.T) {
 		vhost := b.vhost(t)
 		publisher := b.publisher(t, vhost)
-		before := time.Now().Add(-time.Second)
 
-		if err := publisher.PublishQuoteReceived(ctx, storedQuote()); err != nil {
+		if err := publisher.PublishQuoteReceived(ctx, received(storedQuote())); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
 
@@ -238,11 +248,8 @@ func TestPublisher(t *testing.T) {
 		if message.ContentType != "application/json" || message.DeliveryMode != amqp.Persistent || message.Type != "quote.received" {
 			t.Fatalf("unexpected properties: content type %q, delivery mode %d, type %q", message.ContentType, message.DeliveryMode, message.Type)
 		}
-		if _, err := uuid.Parse(message.MessageId); err != nil {
-			t.Fatalf("expected uuid message id, got %q", message.MessageId)
-		}
-		if message.Timestamp.Before(before.Truncate(time.Second)) {
-			t.Fatalf("expected recent timestamp, got %v", message.Timestamp)
+		if message.MessageId != eventID || !message.Timestamp.Equal(storedQuote().CreatedAt) {
+			t.Fatalf("expected message %s at %v, got %s at %v", eventID, storedQuote().CreatedAt, message.MessageId, message.Timestamp)
 		}
 	})
 
@@ -253,7 +260,7 @@ func TestPublisher(t *testing.T) {
 		policy := int64(756969)
 		quote.InsurancePolicyID = &policy
 
-		if err := publisher.PublishQuoteReceived(ctx, quote); err != nil {
+		if err := publisher.PublishQuoteReceived(ctx, received(quote)); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
 
@@ -275,7 +282,7 @@ func TestPublisher(t *testing.T) {
 		b.run(t, "rabbitmqctl", "close_all_connections", "--vhost", vhost, "test")
 		waitUntil(t, publisher.Disconnected)
 
-		err := publisher.PublishQuoteReceived(ctx, storedQuote())
+		err := publisher.PublishQuoteReceived(ctx, received(storedQuote()))
 
 		if err != nil {
 			t.Fatalf("expected publish after reconnect, got %v", err)
@@ -291,7 +298,7 @@ func TestPublisher(t *testing.T) {
 		b.admin(t, http.MethodDelete, "vhosts/"+url.PathEscape(vhost), "")
 		waitUntil(t, publisher.Disconnected)
 
-		err := publisher.PublishQuoteReceived(ctx, storedQuote())
+		err := publisher.PublishQuoteReceived(ctx, received(storedQuote()))
 
 		if err == nil || !strings.Contains(err.Error(), "reconnect") {
 			t.Fatalf("expected reconnect error, got %v", err)
@@ -309,10 +316,23 @@ func TestPublisher(t *testing.T) {
 			t.Fatalf("bind full queue: %v", err)
 		}
 
-		err := publisher.PublishQuoteReceived(ctx, storedQuote())
+		err := publisher.PublishQuoteReceived(ctx, received(storedQuote()))
 
 		if err == nil || !strings.Contains(err.Error(), "not confirmed") {
 			t.Fatalf("expected not confirmed error, got %v", err)
+		}
+	})
+
+	t.Run("a confirm that does not arrive in time is an error", func(t *testing.T) {
+		vhost := b.vhost(t)
+		publisher := b.publisherWithTimeout(t, vhost, 500*time.Millisecond)
+		b.run(t, "rabbitmqctl", "set_vm_memory_high_watermark", "0")
+		t.Cleanup(func() { b.run(t, "rabbitmqctl", "set_vm_memory_high_watermark", "0.6") })
+
+		err := publisher.PublishQuoteReceived(ctx, received(storedQuote()))
+
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected deadline exceeded, got %v", err)
 		}
 	})
 
@@ -322,7 +342,7 @@ func TestPublisher(t *testing.T) {
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
 
-		err := publisher.PublishQuoteReceived(canceled, storedQuote())
+		err := publisher.PublishQuoteReceived(canceled, received(storedQuote()))
 
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected context.Canceled, got %v", err)
@@ -352,7 +372,7 @@ func TestPublisher(t *testing.T) {
 			t.Fatalf("declare conflicting exchange: %v", err)
 		}
 
-		_, err := rabbitmq.NewPublisher(b.url + "/" + vhost)
+		_, err := rabbitmq.NewPublisher(b.url+"/"+vhost, timeout)
 
 		if err == nil || !strings.Contains(err.Error(), "declare topology") {
 			t.Fatalf("expected topology error, got %v", err)
@@ -360,15 +380,39 @@ func TestPublisher(t *testing.T) {
 	})
 
 	t.Run("unreachable broker fails to start", func(t *testing.T) {
-		_, err := rabbitmq.NewPublisher("amqp://quotes:quotes@127.0.0.1:1/")
+		_, err := rabbitmq.NewPublisher("amqp://quotes:quotes@127.0.0.1:1/", timeout)
 
 		if err == nil || !strings.Contains(err.Error(), "dial") {
 			t.Fatalf("expected dial error, got %v", err)
 		}
 	})
 
+	t.Run("a broker that never answers fails within the timeout", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				t.Cleanup(func() { _ = conn.Close() })
+			}
+		}()
+		started := time.Now()
+
+		_, err = rabbitmq.NewPublisher("amqp://quotes:quotes@"+listener.Addr().String()+"/", 200*time.Millisecond)
+
+		if err == nil || time.Since(started) > 2*time.Second {
+			t.Fatalf("expected a dial error within the timeout, got %v after %v", err, time.Since(started))
+		}
+	})
+
 	t.Run("close disconnects", func(t *testing.T) {
-		publisher, err := rabbitmq.NewPublisher(b.url + "/" + b.vhost(t))
+		publisher, err := rabbitmq.NewPublisher(b.url+"/"+b.vhost(t), timeout)
 		if err != nil {
 			t.Fatalf("new publisher: %v", err)
 		}

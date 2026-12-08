@@ -9,5 +9,5 @@ func (p *Publisher) Disconnected() bool {
 }
 
 func (p *Publisher) Publish(ctx context.Context, eventType string, payload any) error {
-	return p.publish(ctx, eventType, payload)
+	return p.publish(ctx, envelope{eventType: eventType, payload: payload})
 }
