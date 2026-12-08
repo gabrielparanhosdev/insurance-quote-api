@@ -14,11 +14,11 @@ func NewRouter(creator QuoteCreator, getter QuoteGetter, docs fs.FS, logger *slo
 	quotes := newQuoteHandler(creator, getter, logger)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", health)
+	mux.HandleFunc(healthRoute, health)
 	mux.HandleFunc("POST /quotes", quotes.create)
 	mux.HandleFunc("GET /quotes/{id}", quotes.get)
 	mux.Handle("GET /docs/", docsHandler(docs))
-	return withRequestID(withSecurityHeaders(mux))
+	return withRequestID(withAccessLog(logger, withSecurityHeaders(mux)))
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {

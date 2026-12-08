@@ -219,12 +219,14 @@ func TestRequestID(t *testing.T) {
 
 		router.ServeHTTP(recorder, request)
 
-		var line map[string]any
-		if err := json.Unmarshal(output.Bytes(), &line); err != nil {
-			t.Fatalf("decode log line %q: %v", output.String(), err)
+		lines := logLines(t, &output)
+		if len(lines) != 2 || lines[0]["msgid"] != "quote.get_failed" || lines[0]["level"] != "error" || lines[1]["msgid"] != "http.request" {
+			t.Fatalf("expected the failure and then the access line, got %v", lines)
 		}
-		if line["msgid"] != "quote.get_failed" || line["level"] != "error" || line["request_id"] != "req-123" {
-			t.Fatalf("expected the failure logged with request id req-123, got %v", line)
+		for _, line := range lines {
+			if line["request_id"] != "req-123" {
+				t.Fatalf("expected request id req-123 on every line, got %v", line)
+			}
 		}
 	})
 }
