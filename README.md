@@ -51,6 +51,8 @@ To stop everything, run `docker compose down`. Add `-v` to also delete the datab
 
 ## Using the API
 
+Every request below, plus the RabbitMQ ones to issue a policy and read the queues, is in [`quotes.http`](quotes.http). It runs in the IntelliJ IDEA and GoLand HTTP Client, and in VS Code with the REST Client extension. Change `@quoteId` at the top to the id of the quote you created.
+
 ### Create a quote
 
 The example request from the challenge is in [`cmd/api/testdata/quote_request.json`](cmd/api/testdata/quote_request.json):
