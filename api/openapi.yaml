@@ -262,7 +262,7 @@ components:
             type: about:blank
             title: Unprocessable Entity
             status: 422
-            detail: quote does not match the catalog offer
+            detail: quote breaks one or more catalog rules
             violations:
               - field: assistances
                 message: assistance not offered
