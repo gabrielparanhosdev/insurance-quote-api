@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
 type OutboxRelay struct {
@@ -37,7 +39,7 @@ func (r *OutboxRelay) drain(ctx context.Context) {
 		relayed, err := r.outbox.RelayQuoteReceived(ctx, r.batchSize, r.publisher.PublishQuoteReceived)
 		if err != nil {
 			if ctx.Err() == nil {
-				r.logger.ErrorContext(ctx, "relay outbox failed", "relayed", relayed, "error", err)
+				r.logger.ErrorContext(ctx, "relay outbox failed", observability.MsgID("outbox.relay_failed"), "relayed", relayed, "error", err)
 			}
 			return
 		}

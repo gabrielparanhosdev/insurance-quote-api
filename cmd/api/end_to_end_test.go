@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type api struct {
 	baseURL     string
 	databaseURL string
 	rabbitmqURL string
+	collector   *testsupport.Collector
 	stop        func() error
 }
 
@@ -113,6 +115,9 @@ func startAPI(t *testing.T) api {
 	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("RABBITMQ_URL", rabbitmqURL)
 	t.Setenv("OUTBOX_POLL_INTERVAL", "100ms")
+	collector := testsupport.StartCollector(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
+	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "100")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -125,6 +130,7 @@ func startAPI(t *testing.T) api {
 		baseURL:     "http://127.0.0.1:" + port,
 		databaseURL: databaseURL,
 		rabbitmqURL: rabbitmqURL,
+		collector:   collector,
 		stop: sync.OnceValue(func() error {
 			cancel()
 			<-done
@@ -138,17 +144,25 @@ func startAPI(t *testing.T) api {
 	})
 
 	deadline := time.After(startTimeout)
-	for !started.healthy() {
+	for !started.ready() {
 		select {
 		case <-done:
-			t.Fatalf("api stopped before answering /health: %v", runErr)
+			t.Fatalf("api stopped before answering /ready: %v", runErr)
 		case <-deadline:
-			t.Fatalf("api not healthy within %s", startTimeout)
+			t.Fatalf("api not ready within %s", startTimeout)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	eventually(t, "a consumer on policy.issued", func() bool { return started.consuming(t) })
 	return started
+}
+
+func (a api) ready() bool {
+	response, err := http.Get(a.baseURL + "/ready")
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	return response.StatusCode == http.StatusOK
 }
 
 func (a api) healthy() bool {
@@ -158,6 +172,16 @@ func (a api) healthy() bool {
 	}
 	defer response.Body.Close()
 	return response.StatusCode == http.StatusOK
+}
+
+func (a api) scrape(t *testing.T) string {
+	t.Helper()
+	response, err := http.Get(a.baseURL + "/metrics")
+	if err != nil {
+		t.Fatalf("get /metrics: %v", err)
+	}
+	defer response.Body.Close()
+	return string(read(t, response, http.StatusOK))
 }
 
 func (a api) consuming(t *testing.T) bool {
@@ -250,11 +274,12 @@ func eventually(t *testing.T, what string, condition func() bool) {
 	}
 }
 
-func issuePolicy(t *testing.T, channel *amqp.Channel, quoteID, policyID int64) {
+func issuePolicy(t *testing.T, channel *amqp.Channel, quoteID, policyID int64, headers amqp.Table) {
 	t.Helper()
 	err := channel.PublishWithContext(context.Background(), "insurance.events", "policy.issued", false, false, amqp.Publishing{
 		ContentType: "application/json",
 		MessageId:   fmt.Sprintf("policy-%d", policyID),
+		Headers:     headers,
 		Body:        fmt.Appendf(nil, `{"policy_id":%d,"quote_id":%d,"issued_at":"2026-12-08T10:00:00Z"}`, policyID, quoteID),
 	})
 	if err != nil {
@@ -297,6 +322,64 @@ func lockQuote(t *testing.T, databaseURL string, id int64) (pgx.Tx, func() int) 
 func TestEndToEnd(t *testing.T) {
 	app := startAPI(t)
 
+	t.Run("is ready once the database answers and the consumer subscribed", func(t *testing.T) {
+		response, err := http.Get(app.baseURL + "/ready")
+		if err != nil {
+			t.Fatalf("get /ready: %v", err)
+		}
+		defer response.Body.Close()
+		body := read(t, response, http.StatusOK)
+
+		if want := `{"status":"ready","checks":{"consumer":"up","database":"up"}}`; strings.TrimSpace(string(body)) != want {
+			t.Fatalf("expected %s, got %s", want, body)
+		}
+		if !app.consuming(t) {
+			t.Fatal("expected a consumer on policy.issued once ready")
+		}
+	})
+
+	t.Run("traces a quote through the catalog, the cache and the broker", func(t *testing.T) {
+		channel := app.channel(t)
+		created := app.createQuote(t)
+		message := receive(t, channel, "quote.received")
+		issuePolicy(t, channel, created.ID, 756968, amqp.Table{"traceparent": message.Headers["traceparent"]})
+
+		var server testsupport.Span
+		eventually(t, "the POST /quotes span", func() bool {
+			for _, span := range app.collector.Spans() {
+				if span.Name == "POST /quotes" {
+					server = span
+					return true
+				}
+			}
+			return false
+		})
+		eventually(t, "the policy.issued span", func() bool {
+			return slices.ContainsFunc(app.collector.Spans(), func(span testsupport.Span) bool { return span.Name == "process policy.issued" })
+		})
+		var catalog, cache, published, processed int
+		for _, span := range app.collector.Spans() {
+			if span.TraceID != server.TraceID {
+				continue
+			}
+			if span.Name == "publish insurance.events" && span.Kind == "SPAN_KIND_PRODUCER" && span.Attributes["messaging.message.id"] == message.MessageId {
+				published++
+			}
+			if span.Name == "process policy.issued" && span.Kind == "SPAN_KIND_CONSUMER" {
+				processed++
+			}
+			if span.Kind == "SPAN_KIND_CLIENT" && strings.HasPrefix(span.Attributes["url.full"], os.Getenv("CATALOG_URL")) {
+				catalog++
+			}
+			if span.Attributes["db.system.name"] == "redis" || span.Attributes["db.system"] == "redis" {
+				cache++
+			}
+		}
+		if server.Service != "insurance-quote-api" || server.Kind != "SPAN_KIND_SERVER" || catalog != 2 || cache == 0 || published != 1 || processed != 1 {
+			t.Fatalf("expected one trace from the request to the policy, got %+v with %d catalog, %d cache, %d publish and %d process spans", server, catalog, cache, published, processed)
+		}
+	})
+
 	t.Run("attaches the issued policy to the quote it created", func(t *testing.T) {
 		channel := app.channel(t)
 		created := app.createQuote(t)
@@ -311,7 +394,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 
 		policyID := int64(756969)
-		issuePolicy(t, channel, created.ID, policyID)
+		issuePolicy(t, channel, created.ID, policyID, nil)
 
 		var attached quote
 		eventually(t, "the policy on the quote", func() bool {
@@ -323,6 +406,15 @@ func TestEndToEnd(t *testing.T) {
 		}
 		if dead := pending(t, channel, "policy.issued.dlq"); dead != 0 {
 			t.Fatalf("expected nothing dead lettered, got %d", dead)
+		}
+		exposition := app.scrape(t)
+		for _, want := range []string{
+			`policy_issued_messages_total{outcome="attached"} 2`,
+			`http_server_request_duration_seconds_count{code="201",method="POST",route="/quotes"} 2`,
+		} {
+			if !strings.Contains(exposition, want+"\n") {
+				t.Errorf("expected %q in /metrics", want)
+			}
 		}
 	})
 
@@ -360,7 +452,7 @@ func TestEndToEnd(t *testing.T) {
 		created := app.createQuote(t)
 		lock, waiting := lockQuote(t, app.databaseURL, created.ID)
 		policyID := int64(756970)
-		issuePolicy(t, channel, created.ID, policyID)
+		issuePolicy(t, channel, created.ID, policyID, nil)
 		eventually(t, "the consumer waiting on the locked quote", func() bool { return waiting() == 1 })
 
 		stopped := make(chan error, 1)

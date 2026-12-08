@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
@@ -56,6 +60,7 @@ func TestRunFailsToStart(t *testing.T) {
 		{name: "missing api docs", env: map[string]string{"API_DOCS_DIR": t.TempDir()}, want: "api docs:"},
 		{name: "malformed database url", env: map[string]string{"DATABASE_URL": "postgres://%"}, want: "database:"},
 		{name: "unreachable database", env: map[string]string{}, want: "database:"},
+		{name: "unknown trace exporter", env: map[string]string{"OTEL_TRACES_EXPORTER": "carrier-pigeon"}, want: "tracing: span exporter"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("API_DOCS_DIR", docs)
@@ -72,4 +77,30 @@ func TestRunFailsToStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFlushTraces(t *testing.T) {
+	t.Run("gives the exporter a deadline", func(t *testing.T) {
+		var left time.Duration
+		flushTraces(func(ctx context.Context) error {
+			deadline, _ := ctx.Deadline()
+			left = time.Until(deadline)
+			return nil
+		}, slog.New(slog.DiscardHandler))
+
+		if left <= shutdownTimeout-time.Second || left > shutdownTimeout {
+			t.Fatalf("expected about %s to flush, got %s", shutdownTimeout, left)
+		}
+	})
+
+	t.Run("logs traces it could not flush", func(t *testing.T) {
+		var output bytes.Buffer
+
+		flushTraces(func(context.Context) error { return errors.New("collector unreachable") }, observability.NewLogger(&output, appName))
+
+		var line map[string]any
+		if err := json.Unmarshal(output.Bytes(), &line); err != nil || line["msgid"] != "tracing.flush_failed" || line["level"] != "warning" || line["error"] != "collector unreachable" {
+			t.Fatalf("expected a tracing.flush_failed warning, got %q", output.String())
+		}
+	})
 }

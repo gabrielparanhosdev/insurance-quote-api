@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
@@ -22,9 +24,11 @@ import (
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/config"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
 const (
+	appName             = "insurance-quote-api"
 	readHeaderTimeout   = 5 * time.Second
 	readTimeout         = 10 * time.Second
 	writeTimeout        = 15 * time.Second
@@ -34,13 +38,13 @@ const (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := observability.NewLogger(os.Stdout, appName)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
 	err := run(ctx, logger)
 	stop()
 	if err != nil {
-		logger.Error("server stopped with error", "error", err)
+		logger.Log(context.Background(), observability.LevelCritical, "server stopped with error", observability.MsgID("server.failed"), "error", err)
 		os.Exit(1)
 	}
 }
@@ -50,6 +54,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+
+	shutdownTracing, err := observability.SetupTracing(ctx, appName, logger)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer flushTraces(shutdownTracing, logger)
 
 	docs, err := openDocs(cfg.DocsDir)
 	if err != nil {
@@ -68,15 +78,20 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer publisher.Close()
 
-	redisClient := newRedisClient(cfg)
+	redisClient, err := newRedisClient(cfg)
+	if err != nil {
+		return err
+	}
 	defer redisClient.Close()
 
 	productCatalog := newCatalog(cfg, redisClient, logger)
 	quotes := postgres.NewQuoteRepository(pool)
 	relay := application.NewOutboxRelay(postgres.NewOutbox(pool), publisher, cfg.OutboxPollInterval, cfg.OutboxBatchSize, logger)
-	consumer := rabbitmq.NewConsumer(cfg.RabbitMQURL, cfg.RabbitMQTimeout, application.NewAttachPolicy(quotes), logger)
+	metrics := observability.NewMetrics()
+	consumer := rabbitmq.NewConsumer(cfg.RabbitMQURL, cfg.RabbitMQTimeout, application.NewAttachPolicy(quotes), logger, metrics)
 
-	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
+	checks := map[string]httpapi.ReadinessCheck{"database": pool.Ping, "consumer": consumer.Ready}
+	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, checks, docs, logger, metrics))
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -125,32 +140,40 @@ func newDatabasePool(databaseURL string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-func newRedisClient(cfg config.Config) redis.UniversalClient {
-	return redis.NewUniversalClient(&redis.UniversalOptions{
+func newRedisClient(cfg config.Config) (redis.UniversalClient, error) {
+	client := redis.NewUniversalClient(&redis.UniversalOptions{
 		Addrs:        []string{cfg.RedisAddr},
 		DialTimeout:  cfg.RedisTimeout,
 		ReadTimeout:  cfg.RedisTimeout,
 		WriteTimeout: cfg.RedisTimeout,
 	})
+	if err := redisotel.InstrumentTracing(client); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("redis tracing: %w", err)
+	}
+	return client, nil
 }
 
 func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *slog.Logger) application.Catalog {
-	remote := catalog.NewClient(cfg.CatalogURL, &http.Client{Timeout: cfg.CatalogTimeout})
+	remote := catalog.NewClient(cfg.CatalogURL, &http.Client{
+		Timeout:   cfg.CatalogTimeout,
+		Transport: otelhttp.NewTransport(http.DefaultTransport),
+	})
 	shared := catalog.NewRedisCached(remote, redisClient, cfg.CatalogRedisCacheTTL, logger)
 	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
 }
 
-func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, docs fs.FS, logger *slog.Logger) http.Handler {
+func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, checks map[string]httpapi.ReadinessCheck, docs fs.FS, logger *slog.Logger, metrics *observability.Metrics) http.Handler {
 	createQuote := application.NewCreateQuote(productCatalog, repository)
 	getQuote := application.NewGetQuote(repository)
 
-	return httpapi.NewRouter(createQuote, getQuote, docs, logger)
+	return httpapi.NewRouter(createQuote, getQuote, checks, docs, logger, metrics)
 }
 
 func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("server listening", "addr", srv.Addr)
+		logger.Log(ctx, observability.LevelNotice, "server listening", observability.MsgID("server.listening"), "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -163,8 +186,16 @@ func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {
 	case <-ctx.Done():
 	}
 
-	logger.Info("shutting down")
+	logger.Log(ctx, observability.LevelNotice, "shutting down", observability.MsgID("server.shutting_down"))
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+func flushTraces(shutdown func(context.Context) error, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := shutdown(ctx); err != nil {
+		logger.WarnContext(ctx, "traces not flushed", observability.MsgID("tracing.flush_failed"), "error", err)
+	}
 }

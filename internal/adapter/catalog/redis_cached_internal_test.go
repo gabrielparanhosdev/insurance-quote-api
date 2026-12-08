@@ -24,7 +24,7 @@ func TestRedisCachedSkipsValuesThatCannotBeEncoded(t *testing.T) {
 	if keys := server.Keys(); len(keys) != 0 {
 		t.Fatalf("expected nothing cached, got %v", keys)
 	}
-	if !strings.Contains(logs.String(), "catalog cache entry not encoded") {
+	if !strings.Contains(logs.String(), "catalog cache entry not encoded") || !strings.Contains(logs.String(), "msgid=catalog.cache.encode_failed") {
 		t.Fatalf("expected warning in logs, got %q", logs.String())
 	}
 }

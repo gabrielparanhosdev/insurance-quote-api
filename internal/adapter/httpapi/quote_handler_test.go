@@ -297,8 +297,13 @@ func TestCreateQuoteHandler(t *testing.T) {
 
 	t.Run("unexpected error", func(t *testing.T) {
 		creator := &fakeCreator{err: errors.New("save quote: connection refused")}
+		var logs bytes.Buffer
+		handler := newQuoteHandler(creator, &fakeGetter{}, slog.New(slog.NewTextHandler(&logs, nil)))
+		request := httptest.NewRequest(http.MethodPost, "/quotes", bytes.NewReader(readPayload(t)))
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
 
-		recorder := postQuote(t, creator, readPayload(t))
+		handler.create(recorder, request)
 
 		if recorder.Code != http.StatusInternalServerError {
 			t.Fatalf("expected 500, got %d", recorder.Code)
@@ -306,6 +311,9 @@ func TestCreateQuoteHandler(t *testing.T) {
 		problem := decodeProblem(t, recorder)
 		if strings.Contains(recorder.Body.String(), "connection refused") || problem.Detail == "" {
 			t.Fatalf("expected generic detail without internals, got %q", recorder.Body.String())
+		}
+		if !strings.Contains(logs.String(), "msgid=quote.create_failed") || !strings.Contains(logs.String(), "connection refused") {
+			t.Fatalf("expected the failure logged with its cause, got %q", logs.String())
 		}
 	})
 }

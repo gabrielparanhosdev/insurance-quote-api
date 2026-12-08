@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
 const maxRequestBodyBytes = 1 << 20
@@ -75,7 +76,7 @@ func (h *quoteHandler) writeCreateError(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	h.logger.ErrorContext(r.Context(), "create quote failed", "error", err)
+	h.logger.ErrorContext(r.Context(), "create quote failed", observability.MsgID("quote.create_failed"), "error", err)
 	writeProblem(w, http.StatusInternalServerError, "unexpected error while creating the quote", nil)
 }
 
@@ -92,7 +93,7 @@ func (h *quoteHandler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "get quote failed", "quote_id", id, "error", err)
+		h.logger.ErrorContext(r.Context(), "get quote failed", observability.MsgID("quote.get_failed"), "quote_id", id, "error", err)
 		writeProblem(w, http.StatusInternalServerError, "unexpected error while reading the quote", nil)
 		return
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,9 +15,14 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 const (
@@ -121,8 +127,13 @@ func assertLogged(t *testing.T, logs *logRecorder, message string, want map[stri
 
 func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, timeout, minimum time.Duration) func() {
 	t.Helper()
-	consumer := rabbitmq.NewConsumer(brokerURL, timeout, h, slog.New(logs))
+	consumer := rabbitmq.NewConsumer(brokerURL, timeout, h, slog.New(logs), observability.NewMetrics())
 	consumer.SetBackoff(minimum, 4*minimum)
+	return startConsumer(t, consumer)
+}
+
+func startConsumer(t *testing.T, consumer *rabbitmq.Consumer) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -173,9 +184,15 @@ func (b broker) waitConsuming(t *testing.T, vhost string) {
 
 func (b broker) issuePolicy(t *testing.T, vhost, body string) {
 	t.Helper()
+	b.issueTracedPolicy(t, vhost, body, nil)
+}
+
+func (b broker) issueTracedPolicy(t *testing.T, vhost, body string, headers amqp.Table) {
+	t.Helper()
 	err := b.channel(t, vhost).PublishWithContext(context.Background(), exchange, policyQueue, false, false, amqp.Publishing{
 		ContentType: "application/json",
 		MessageId:   policyMessageID,
+		Headers:     headers,
 		Body:        []byte(body),
 	})
 	if err != nil {
@@ -278,7 +295,7 @@ func TestConsumer(t *testing.T) {
 		if pending, dead := b.pending(t, vhost, policyQueue), b.pending(t, vhost, deadLetterQueue); pending != 0 || dead != 0 {
 			t.Fatalf("expected the message acked, got %d pending and %d dead lettered", pending, dead)
 		}
-		assertLogged(t, logs, attachedLog, map[string]string{"message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
+		assertLogged(t, logs, attachedLog, map[string]string{"msgid": "policy.attached", "message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
 	})
 
 	for _, tc := range []struct {
@@ -311,7 +328,7 @@ func TestConsumer(t *testing.T) {
 			if calls := len(h.attachments()); calls != tc.calls {
 				t.Fatalf("expected %d attach calls, got %d", tc.calls, calls)
 			}
-			want := map[string]string{"message_id": policyMessageID}
+			want := map[string]string{"msgid": "policy.dead_lettered", "message_id": policyMessageID}
 			if tc.calls > 0 {
 				want["quote_id"], want["policy_id"] = "22345", "756969"
 			}
@@ -346,7 +363,7 @@ func TestConsumer(t *testing.T) {
 		if pending, dead := b.pending(t, vhost, policyQueue), b.pending(t, vhost, deadLetterQueue); pending != 0 || dead != 0 {
 			t.Fatalf("expected the retried message acked, got %d pending and %d dead lettered", pending, dead)
 		}
-		assertLogged(t, logs, requeuedLog, map[string]string{"message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
+		assertLogged(t, logs, requeuedLog, map[string]string{"msgid": "policy.requeued", "message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
 	})
 
 	t.Run("dead letters a message that keeps failing after the delivery limit", func(t *testing.T) {
@@ -462,8 +479,105 @@ func TestConsumer(t *testing.T) {
 		b.admin(t, http.MethodDelete, "queues/"+url.PathEscape(vhost)+"/"+policyQueue, "")
 
 		b.waitConsuming(t, vhost)
-		if err := logs.attr(disconnectedLog, "error")[0].String(); !strings.Contains(err, "subscribe") {
+		if err := logs.attr(disconnectedLog, "error")[0].String(); !strings.Contains(err, "subscribe") || logs.texts(disconnectedLog, "msgid")[0] != "policy.consumer.disconnected" {
 			t.Fatalf("expected subscribe error, got %s", err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status codes.Code
+	}{
+		{name: "continues the trace of an attached policy", body: validPolicyIssue, status: codes.Unset},
+		{name: "marks a dead lettered policy as failed", body: `{"policy_id":`, status: codes.Error},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := testsupport.RecordSpans(t)
+			vhost := b.vhost(t)
+			stop, _ := b.consume(t, vhost, &handler{})
+
+			b.issueTracedPolicy(t, vhost, tc.body, amqp.Table{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"})
+			waitUntil(t, func() bool { return len(recorder.Ended()) == 1 })
+			stop()
+
+			span := recorder.Ended()[0]
+			if span.Name() != "process policy.issued" || span.SpanKind() != trace.SpanKindConsumer || span.Status().Code != tc.status {
+				t.Fatalf("expected a process policy.issued consumer span with status %v, got %q kind %v status %v", tc.status, span.Name(), span.SpanKind(), span.Status())
+			}
+			if span.SpanContext().TraceID().String() != "4bf92f3577b34da6a3ce929d0e0e4736" || span.Parent().SpanID().String() != "00f067aa0ba902b7" {
+				t.Fatalf("expected the span under the trace of the message, got trace %s parent %s", span.SpanContext().TraceID(), span.Parent().SpanID())
+			}
+			for key, want := range map[attribute.Key]string{
+				"messaging.system.name":      "rabbitmq",
+				"messaging.operation.type":   "process",
+				"messaging.operation.name":   "process",
+				"messaging.destination.name": policyQueue,
+				"messaging.message.id":       policyMessageID,
+			} {
+				if got, _ := testsupport.SpanAttribute(span, key); got.AsString() != want {
+					t.Errorf("expected %s = %q, got %q", key, want, got.AsString())
+				}
+			}
+		})
+	}
+
+	t.Run("counts every message by outcome", func(t *testing.T) {
+		vhost := b.vhost(t)
+		h := &handler{fail: func(_ context.Context, call int) error {
+			if call == 2 {
+				return errors.New("database unavailable")
+			}
+			return nil
+		}}
+		metrics := observability.NewMetrics()
+		consumer := rabbitmq.NewConsumer(b.url+"/"+vhost, timeout, h, slog.New(&logRecorder{}), metrics)
+		startConsumer(t, consumer)
+		b.waitConsuming(t, vhost)
+
+		b.issuePolicy(t, vhost, validPolicyIssue)
+		waitUntil(t, func() bool { return len(h.attachments()) == 1 })
+		b.issuePolicy(t, vhost, `{"policy_id":`)
+		waitUntil(t, func() bool { return b.pending(t, vhost, deadLetterQueue) == 1 })
+		b.issuePolicy(t, vhost, validPolicyIssue)
+		waitUntil(t, func() bool { return len(h.attachments()) == 3 })
+
+		recorder := httptest.NewRecorder()
+		metrics.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		for _, want := range []string{
+			`policy_issued_messages_total{outcome="attached"} 2`,
+			`policy_issued_messages_total{outcome="dead_lettered"} 1`,
+			`policy_issued_messages_total{outcome="requeued"} 1`,
+		} {
+			if !strings.Contains(recorder.Body.String(), want+"\n") {
+				t.Errorf("expected %q in:\n%s", want, recorder.Body)
+			}
+		}
+	})
+
+	t.Run("is ready once subscribed and stays ready while reconnecting", func(t *testing.T) {
+		vhost := b.vhost(t)
+		if _, err := b.channel(t, vhost).QueueDeclare(policyQueue, true, false, false, false, nil); err != nil {
+			t.Fatalf("declare conflicting queue: %v", err)
+		}
+		logs := &logRecorder{}
+		consumer := rabbitmq.NewConsumer(b.url+"/"+vhost, timeout, &handler{}, slog.New(logs), observability.NewMetrics())
+		consumer.SetBackoff(minBackoff, 4*minBackoff)
+		startConsumer(t, consumer)
+		waitUntil(t, func() bool { return len(logs.retries()) > 0 })
+
+		if err := consumer.Ready(context.Background()); err == nil {
+			t.Fatal("expected the consumer not ready while it cannot subscribe")
+		}
+
+		b.admin(t, http.MethodDelete, "queues/"+url.PathEscape(vhost)+"/"+policyQueue, "")
+		waitUntil(t, func() bool { return consumer.Ready(context.Background()) == nil })
+		before := len(logs.retries())
+		b.admin(t, http.MethodDelete, "vhosts/"+url.PathEscape(vhost), "")
+		waitUntil(t, func() bool { return len(logs.retries()) > before+1 })
+
+		if err := consumer.Ready(context.Background()); err != nil {
+			t.Fatalf("expected the consumer still ready while it reconnects, got %v", err)
 		}
 	})
 

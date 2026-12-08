@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
@@ -25,7 +27,7 @@ func newTestRouter(t *testing.T) http.Handler {
 	quote := loadQuoteRequest(t).toDomain()
 	quote.ID = 22345
 	getter := &fakeGetter{quotes: map[int64]domain.Quote{22345: quote}}
-	return NewRouter(&fakeCreator{}, getter, testDocs, discardLogger())
+	return NewRouter(&fakeCreator{}, getter, nil, testDocs, discardLogger(), observability.NewMetrics())
 }
 
 var securityHeaders = map[string]string{
@@ -44,6 +46,10 @@ func TestRouter(t *testing.T) {
 	}{
 		{name: "health", method: http.MethodGet, path: "/health", wantStatus: http.StatusOK},
 		{name: "health rejects post", method: http.MethodPost, path: "/health", wantStatus: http.StatusMethodNotAllowed},
+		{name: "ready", method: http.MethodGet, path: "/ready", wantStatus: http.StatusOK},
+		{name: "ready rejects post", method: http.MethodPost, path: "/ready", wantStatus: http.StatusMethodNotAllowed},
+		{name: "metrics", method: http.MethodGet, path: "/metrics", wantStatus: http.StatusOK},
+		{name: "metrics rejects post", method: http.MethodPost, path: "/metrics", wantStatus: http.StatusMethodNotAllowed},
 		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), wantStatus: http.StatusCreated},
 		{name: "get quote", method: http.MethodGet, path: "/quotes/22345", wantStatus: http.StatusOK},
 		{name: "get quote with invalid id", method: http.MethodGet, path: "/quotes/abc", wantStatus: http.StatusBadRequest},
@@ -127,7 +133,7 @@ func TestDocsRoutes(t *testing.T) {
 
 func TestDocsServeProjectFiles(t *testing.T) {
 	docs := os.DirFS(testsupport.ProjectPath(t, "api"))
-	router := NewRouter(&fakeCreator{}, &fakeGetter{}, docs, discardLogger())
+	router := NewRouter(&fakeCreator{}, &fakeGetter{}, nil, docs, discardLogger(), observability.NewMetrics())
 
 	for path, want := range map[string]string{
 		"/docs/":             `url: "openapi.yaml"`,
@@ -159,4 +165,72 @@ func TestDocsPagePinsExternalAssets(t *testing.T) {
 			t.Errorf("expected sha384 integrity and crossorigin on %s", tag)
 		}
 	}
+}
+
+func TestRequestID(t *testing.T) {
+	generated := regexp.MustCompile(`^[A-Z2-7]{26}$`)
+
+	for _, tt := range []struct {
+		name     string
+		incoming string
+		want     string
+	}{
+		{name: "generated when missing"},
+		{name: "kept from the caller", incoming: "gateway-7f3a.1_b", want: "gateway-7f3a.1_b"},
+		{name: "kept at 64 characters", incoming: strings.Repeat("a", 64), want: strings.Repeat("a", 64)},
+		{name: "replaced when too long", incoming: strings.Repeat("a", 65)},
+		{name: "replaced when it could forge a log line", incoming: "abc\n{\"level\":\"ERROR\"}"},
+		{name: "replaced when it has spaces", incoming: "abc def"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/health", nil)
+			if tt.incoming != "" {
+				request.Header.Set("X-Request-ID", tt.incoming)
+			}
+
+			newTestRouter(t).ServeHTTP(recorder, request)
+
+			got := recorder.Header().Get("X-Request-ID")
+			if tt.want != "" && got != tt.want {
+				t.Fatalf("expected request id %q, got %q", tt.want, got)
+			}
+			if tt.want == "" && !generated.MatchString(got) {
+				t.Fatalf("expected a generated request id, got %q", got)
+			}
+		})
+	}
+
+	t.Run("is a new one for every request", func(t *testing.T) {
+		router := newTestRouter(t)
+		first, second := httptest.NewRecorder(), httptest.NewRecorder()
+		router.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/health", nil))
+		router.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+		if first.Header().Get("X-Request-ID") == second.Header().Get("X-Request-ID") {
+			t.Fatalf("expected different request ids, got %q twice", first.Header().Get("X-Request-ID"))
+		}
+	})
+
+	t.Run("goes on the log lines of the request", func(t *testing.T) {
+		var output bytes.Buffer
+		logger := observability.NewLogger(&output, "insurance-quote-api")
+		getter := &fakeGetter{err: errors.New("find quote 1: connection refused")}
+		router := NewRouter(&fakeCreator{}, getter, nil, testDocs, logger, observability.NewMetrics())
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/quotes/1", nil)
+		request.Header.Set("X-Request-ID", "req-123")
+
+		router.ServeHTTP(recorder, request)
+
+		lines := logLines(t, &output)
+		if len(lines) != 2 || lines[0]["msgid"] != "quote.get_failed" || lines[0]["level"] != "error" || lines[1]["msgid"] != "http.request" {
+			t.Fatalf("expected the failure and then the access line, got %v", lines)
+		}
+		for _, line := range lines {
+			if line["request_id"] != "req-123" {
+				t.Fatalf("expected request id req-123 on every line, got %v", line)
+			}
+		}
+	})
 }

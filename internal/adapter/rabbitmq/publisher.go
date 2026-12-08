@@ -10,6 +10,9 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
@@ -31,6 +34,7 @@ type envelope struct {
 	eventType  string
 	occurredAt time.Time
 	payload    any
+	headers    amqp.Table
 }
 
 func NewPublisher(url string, timeout time.Duration) (*Publisher, error) {
@@ -78,7 +82,22 @@ func (p *Publisher) connect() error {
 	return nil
 }
 
-func (p *Publisher) publish(ctx context.Context, message envelope) error {
+func (p *Publisher) publish(ctx context.Context, message envelope) (err error) {
+	ctx, span := tracer().Start(ctx, "publish "+eventsExchange,
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			semconv.MessagingSystemNameRabbitMQ,
+			semconv.MessagingOperationTypeSend,
+			semconv.MessagingOperationName("publish"),
+			semconv.MessagingDestinationName(eventsExchange),
+			semconv.RabbitMQDestinationRoutingKey(message.eventType),
+			semconv.MessagingMessageID(message.id),
+		),
+	)
+	defer func() { endSpan(span, err) }()
+	message.headers = amqp.Table{}
+	otel.GetTextMapPropagator().Inject(ctx, headerCarrier(message.headers))
+
 	body, err := json.Marshal(message.payload)
 	if err != nil {
 		return fmt.Errorf("encode: %w", err)
@@ -112,6 +131,7 @@ func (p *Publisher) send(ctx context.Context, message envelope, body []byte) (*a
 		DeliveryMode: amqp.Persistent,
 		MessageId:    message.id,
 		Type:         message.eventType,
+		Headers:      message.headers,
 		Timestamp:    message.occurredAt,
 		Body:         body,
 	})

@@ -15,10 +15,15 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain/domaintest"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 const (
@@ -140,6 +145,46 @@ func TestPublisher(t *testing.T) {
 		}
 	})
 
+	t.Run("traces the publish and passes the trace on in the headers", func(t *testing.T) {
+		recorder := testsupport.RecordSpans(t)
+		vhost := b.vhost(t)
+		publisher := b.publisher(t, vhost)
+		traced, parent := otel.Tracer("test").Start(ctx, "POST /quotes")
+
+		if err := publisher.PublishQuoteReceived(traced, received(storedQuote())); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		parent.End()
+
+		spans := recorder.Ended()
+		if len(spans) != 2 {
+			t.Fatalf("expected the publish span and its parent, got %d spans", len(spans))
+		}
+		span := spans[0]
+		if span.Name() != "publish insurance.events" || span.SpanKind() != trace.SpanKindProducer || span.Parent().SpanID() != parent.SpanContext().SpanID() || span.Status().Code != codes.Unset {
+			t.Fatalf("expected a publish insurance.events producer span under the request, got %q kind %v parent %s status %v", span.Name(), span.SpanKind(), span.Parent().SpanID(), span.Status())
+		}
+		for key, want := range map[attribute.Key]string{
+			"messaging.system.name":            "rabbitmq",
+			"messaging.operation.type":         "send",
+			"messaging.operation.name":         "publish",
+			"messaging.destination.name":       exchange,
+			"rabbitmq.destination.routing_key": "quote.received",
+			"messaging.message.id":             eventID,
+		} {
+			if got, _ := testsupport.SpanAttribute(span, key); got.AsString() != want {
+				t.Errorf("expected %s = %q, got %q", key, want, got.AsString())
+			}
+		}
+		message, ok, err := b.channel(t, vhost).Get(queue, true)
+		if err != nil || !ok {
+			t.Fatalf("expected a message in %s, got ok=%v (%v)", queue, ok, err)
+		}
+		if want := "00-" + span.SpanContext().TraceID().String() + "-" + span.SpanContext().SpanID().String() + "-01"; message.Headers["traceparent"] != want {
+			t.Fatalf("expected traceparent %s, got %v", want, message.Headers)
+		}
+	})
+
 	t.Run("carries the insurance policy id when there is one", func(t *testing.T) {
 		vhost := b.vhost(t)
 		publisher := b.publisher(t, vhost)
@@ -203,10 +248,15 @@ func TestPublisher(t *testing.T) {
 			t.Fatalf("bind full queue: %v", err)
 		}
 
+		recorder := testsupport.RecordSpans(t)
+
 		err := publisher.PublishQuoteReceived(ctx, received(storedQuote()))
 
 		if err == nil || !strings.Contains(err.Error(), "not confirmed") {
 			t.Fatalf("expected not confirmed error, got %v", err)
+		}
+		if spans := recorder.Ended(); len(spans) != 1 || spans[0].Status().Code != codes.Error || spans[0].Status().Description != err.Error() || len(spans[0].Events()) != 1 {
+			t.Fatalf("expected the publish span marked as failed with the error recorded, got %v", spans)
 		}
 	})
 

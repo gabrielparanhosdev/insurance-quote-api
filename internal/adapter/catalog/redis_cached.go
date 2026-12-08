@@ -11,6 +11,7 @@ import (
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
 const redisKeyPrefix = "catalog:v2:"
@@ -61,11 +62,11 @@ func (c *RedisCached) read(ctx context.Context, key string, target any) bool {
 		return false
 	}
 	if err != nil {
-		c.logger.WarnContext(ctx, "catalog cache read failed", "key", key, "error", err)
+		c.logger.WarnContext(ctx, "catalog cache read failed", observability.MsgID("catalog.cache.read_failed"), "key", key, "error", err)
 		return false
 	}
 	if err := json.Unmarshal(data, target); err != nil {
-		c.logger.WarnContext(ctx, "catalog cache entry is invalid", "key", key, "error", err)
+		c.logger.WarnContext(ctx, "catalog cache entry is invalid", observability.MsgID("catalog.cache.invalid_entry"), "key", key, "error", err)
 		return false
 	}
 	return true
@@ -74,10 +75,10 @@ func (c *RedisCached) read(ctx context.Context, key string, target any) bool {
 func (c *RedisCached) write(ctx context.Context, key string, value any) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		c.logger.WarnContext(ctx, "catalog cache entry not encoded", "key", key, "error", err)
+		c.logger.WarnContext(ctx, "catalog cache entry not encoded", observability.MsgID("catalog.cache.encode_failed"), "key", key, "error", err)
 		return
 	}
 	if err := c.client.Set(ctx, key, data, c.ttl).Err(); err != nil {
-		c.logger.WarnContext(ctx, "catalog cache write failed", "key", key, "error", err)
+		c.logger.WarnContext(ctx, "catalog cache write failed", observability.MsgID("catalog.cache.write_failed"), "key", key, "error", err)
 	}
 }
