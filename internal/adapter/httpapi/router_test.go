@@ -27,6 +27,12 @@ func newTestRouter(t *testing.T) http.Handler {
 	return NewRouter(&fakeCreator{}, getter, testDocs, discardLogger())
 }
 
+var securityHeaders = map[string]string{
+	"Cache-Control":           "no-store",
+	"Content-Security-Policy": "frame-ancestors 'none'",
+	"X-Content-Type-Options":  "nosniff",
+}
+
 func TestRouter(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -43,6 +49,7 @@ func TestRouter(t *testing.T) {
 		{name: "list quotes not supported", method: http.MethodGet, path: "/quotes", wantStatus: http.StatusMethodNotAllowed},
 		{name: "delete quote not supported", method: http.MethodDelete, path: "/quotes/22345", wantStatus: http.StatusMethodNotAllowed},
 		{name: "unknown path", method: http.MethodGet, path: "/policies", wantStatus: http.StatusNotFound},
+		{name: "docs page", method: http.MethodGet, path: "/docs/", wantStatus: http.StatusOK},
 	}
 
 	router := newTestRouter(t)
@@ -55,6 +62,11 @@ func TestRouter(t *testing.T) {
 
 			if recorder.Code != tt.wantStatus {
 				t.Fatalf("%s %s = %d, want %d", tt.method, tt.path, recorder.Code, tt.wantStatus)
+			}
+			for name, want := range securityHeaders {
+				if got := recorder.Header().Get(name); got != want {
+					t.Errorf("%s %s header %s = %q, want %q", tt.method, tt.path, name, got, want)
+				}
 			}
 		})
 	}

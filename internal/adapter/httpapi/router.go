@@ -18,7 +18,7 @@ func NewRouter(creator QuoteCreator, getter QuoteGetter, docs fs.FS, logger *slo
 	mux.HandleFunc("POST /quotes", quotes.create)
 	mux.HandleFunc("GET /quotes/{id}", quotes.get)
 	mux.Handle("GET /docs/", docsHandler(docs))
-	return mux
+	return withSecurityHeaders(mux)
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {
