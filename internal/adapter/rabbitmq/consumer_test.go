@@ -123,6 +123,11 @@ func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, 
 	t.Helper()
 	consumer := rabbitmq.NewConsumer(brokerURL, timeout, h, slog.New(logs))
 	consumer.SetBackoff(minimum, 4*minimum)
+	return startConsumer(t, consumer)
+}
+
+func startConsumer(t *testing.T, consumer *rabbitmq.Consumer) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -464,6 +469,32 @@ func TestConsumer(t *testing.T) {
 		b.waitConsuming(t, vhost)
 		if err := logs.attr(disconnectedLog, "error")[0].String(); !strings.Contains(err, "subscribe") || logs.texts(disconnectedLog, "msgid")[0] != "policy.consumer.disconnected" {
 			t.Fatalf("expected subscribe error, got %s", err)
+		}
+	})
+
+	t.Run("is ready once subscribed and stays ready while reconnecting", func(t *testing.T) {
+		vhost := b.vhost(t)
+		if _, err := b.channel(t, vhost).QueueDeclare(policyQueue, true, false, false, false, nil); err != nil {
+			t.Fatalf("declare conflicting queue: %v", err)
+		}
+		logs := &logRecorder{}
+		consumer := rabbitmq.NewConsumer(b.url+"/"+vhost, timeout, &handler{}, slog.New(logs))
+		consumer.SetBackoff(minBackoff, 4*minBackoff)
+		startConsumer(t, consumer)
+		waitUntil(t, func() bool { return len(logs.retries()) > 0 })
+
+		if err := consumer.Ready(context.Background()); err == nil {
+			t.Fatal("expected the consumer not ready while it cannot subscribe")
+		}
+
+		b.admin(t, http.MethodDelete, "queues/"+url.PathEscape(vhost)+"/"+policyQueue, "")
+		waitUntil(t, func() bool { return consumer.Ready(context.Background()) == nil })
+		before := len(logs.retries())
+		b.admin(t, http.MethodDelete, "vhosts/"+url.PathEscape(vhost), "")
+		waitUntil(t, func() bool { return len(logs.retries()) > before+1 })
+
+		if err := consumer.Ready(context.Background()); err != nil {
+			t.Fatalf("expected the consumer still ready while it reconnects, got %v", err)
 		}
 	})
 

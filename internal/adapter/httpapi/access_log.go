@@ -42,7 +42,7 @@ func withAccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 		next.ServeHTTP(recorder, r)
 
 		level := observability.LevelInformational
-		if r.Pattern == healthRoute {
+		if r.Pattern == healthRoute || r.Pattern == readyRoute {
 			level = observability.LevelDebug
 		}
 		logger.Log(r.Context(), level, "request completed",

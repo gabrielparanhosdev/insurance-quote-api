@@ -57,11 +57,14 @@ func TestContract(t *testing.T) {
 		body            []byte
 		creator         *fakeCreator
 		getter          *fakeGetter
+		checks          map[string]ReadinessCheck
 		validateRequest bool
 		contentType     string
 		wantStatus      int
 	}{
 		{name: "health", method: http.MethodGet, path: "/health", validateRequest: true, wantStatus: http.StatusOK},
+		{name: "ready", method: http.MethodGet, path: "/ready", checks: map[string]ReadinessCheck{"database": up}, validateRequest: true, wantStatus: http.StatusOK},
+		{name: "not ready", method: http.MethodGet, path: "/ready", checks: map[string]ReadinessCheck{"database": down}, validateRequest: true, wantStatus: http.StatusServiceUnavailable},
 		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), validateRequest: true, wantStatus: http.StatusCreated},
 		{name: "create quote with malformed body", method: http.MethodPost, path: "/quotes", body: []byte(`{"product_id": `), wantStatus: http.StatusBadRequest},
 		{name: "create quote missing required fields", method: http.MethodPost, path: "/quotes", body: []byte(`{}`), wantStatus: http.StatusBadRequest},
@@ -84,7 +87,7 @@ func TestContract(t *testing.T) {
 			if getter == nil {
 				getter = &fakeGetter{quotes: map[int64]domain.Quote{storedQuote.ID: storedQuote}}
 			}
-			api := NewRouter(creator, getter, testDocs, discardLogger())
+			api := NewRouter(creator, getter, tt.checks, testDocs, discardLogger())
 
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
 			if tt.body != nil {

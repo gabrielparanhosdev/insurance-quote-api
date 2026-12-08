@@ -78,7 +78,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	relay := application.NewOutboxRelay(postgres.NewOutbox(pool), publisher, cfg.OutboxPollInterval, cfg.OutboxBatchSize, logger)
 	consumer := rabbitmq.NewConsumer(cfg.RabbitMQURL, cfg.RabbitMQTimeout, application.NewAttachPolicy(quotes), logger)
 
-	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
+	checks := map[string]httpapi.ReadinessCheck{"database": pool.Ping, "consumer": consumer.Ready}
+	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, checks, docs, logger))
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -142,11 +143,11 @@ func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *sl
 	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
 }
 
-func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, docs fs.FS, logger *slog.Logger) http.Handler {
+func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, checks map[string]httpapi.ReadinessCheck, docs fs.FS, logger *slog.Logger) http.Handler {
 	createQuote := application.NewCreateQuote(productCatalog, repository)
 	getQuote := application.NewGetQuote(repository)
 
-	return httpapi.NewRouter(createQuote, getQuote, docs, logger)
+	return httpapi.NewRouter(createQuote, getQuote, checks, docs, logger)
 }
 
 func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {

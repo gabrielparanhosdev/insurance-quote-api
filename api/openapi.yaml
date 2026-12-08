@@ -34,6 +34,46 @@ paths:
                   status:
                     type: string
                     enum: [ok]
+  /ready:
+    get:
+      tags: [health]
+      operationId: getReadiness
+      summary: Readiness check
+      description: >-
+        Ready once the database answers and the policy.issued consumer has
+        subscribed to its queue. The consumer stays ready while it reconnects
+        to the broker, since the HTTP endpoints do not depend on it.
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: Every dependency is ready
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+              example:
+                status: ready
+                checks:
+                  consumer: up
+                  database: up
+        "503":
+          description: At least one dependency is not ready
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+              example:
+                status: not_ready
+                checks:
+                  consumer: up
+                  database: down
   /quotes:
     post:
       tags: [quotes]
@@ -110,6 +150,18 @@ paths:
           $ref: "#/components/responses/InternalServerError"
 components:
   schemas:
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [up, down]
     Customer:
       type: object
       required: [document_number, name, type, gender, date_of_birth, email, phone_number]

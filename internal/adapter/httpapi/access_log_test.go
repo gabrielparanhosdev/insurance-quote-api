@@ -61,7 +61,7 @@ func TestAccessLog(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var output bytes.Buffer
 			getter := &fakeGetter{quotes: map[int64]domain.Quote{22345: quote}}
-			router := NewRouter(&fakeCreator{}, getter, testDocs, observability.NewLogger(&output, "insurance-quote-api"))
+			router := NewRouter(&fakeCreator{}, getter, nil, testDocs, observability.NewLogger(&output, "insurance-quote-api"))
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
 			request.Header.Set("Content-Type", "application/json")
 
@@ -83,16 +83,18 @@ func TestAccessLog(t *testing.T) {
 		})
 	}
 
-	t.Run("leaves health checks out at the default level", func(t *testing.T) {
-		var output bytes.Buffer
-		router := NewRouter(&fakeCreator{}, &fakeGetter{}, testDocs, observability.NewLogger(&output, "insurance-quote-api"))
+	for _, probe := range []string{"/health", "/ready"} {
+		t.Run("leaves "+probe+" out at the default level", func(t *testing.T) {
+			var output bytes.Buffer
+			router := NewRouter(&fakeCreator{}, &fakeGetter{}, nil, testDocs, observability.NewLogger(&output, "insurance-quote-api"))
 
-		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
+			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, probe, nil))
 
-		if output.Len() != 0 {
-			t.Fatalf("expected no log line for /health, got %q", output.String())
-		}
-	})
+			if output.Len() != 0 {
+				t.Fatalf("expected no log line for %s, got %q", probe, output.String())
+			}
+		})
+	}
 }
 
 func serveLogged(t *testing.T, handler http.HandlerFunc) (*httptest.ResponseRecorder, map[string]any) {

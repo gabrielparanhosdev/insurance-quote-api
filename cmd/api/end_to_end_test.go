@@ -138,17 +138,25 @@ func startAPI(t *testing.T) api {
 	})
 
 	deadline := time.After(startTimeout)
-	for !started.healthy() {
+	for !started.ready() {
 		select {
 		case <-done:
-			t.Fatalf("api stopped before answering /health: %v", runErr)
+			t.Fatalf("api stopped before answering /ready: %v", runErr)
 		case <-deadline:
-			t.Fatalf("api not healthy within %s", startTimeout)
+			t.Fatalf("api not ready within %s", startTimeout)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	eventually(t, "a consumer on policy.issued", func() bool { return started.consuming(t) })
 	return started
+}
+
+func (a api) ready() bool {
+	response, err := http.Get(a.baseURL + "/ready")
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	return response.StatusCode == http.StatusOK
 }
 
 func (a api) healthy() bool {
@@ -296,6 +304,22 @@ func lockQuote(t *testing.T, databaseURL string, id int64) (pgx.Tx, func() int) 
 
 func TestEndToEnd(t *testing.T) {
 	app := startAPI(t)
+
+	t.Run("is ready once the database answers and the consumer subscribed", func(t *testing.T) {
+		response, err := http.Get(app.baseURL + "/ready")
+		if err != nil {
+			t.Fatalf("get /ready: %v", err)
+		}
+		defer response.Body.Close()
+		body := read(t, response, http.StatusOK)
+
+		if want := `{"status":"ready","checks":{"consumer":"up","database":"up"}}`; strings.TrimSpace(string(body)) != want {
+			t.Fatalf("expected %s, got %s", want, body)
+		}
+		if !app.consuming(t) {
+			t.Fatal("expected a consumer on policy.issued once ready")
+		}
+	})
 
 	t.Run("attaches the issued policy to the quote it created", func(t *testing.T) {
 		channel := app.channel(t)

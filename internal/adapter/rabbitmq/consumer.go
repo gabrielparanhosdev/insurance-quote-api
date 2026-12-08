@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -20,7 +21,10 @@ const (
 	defaultMaxBackoff      = 30 * time.Second
 )
 
-var errConnectionLost = errors.New("connection lost")
+var (
+	errConnectionLost = errors.New("connection lost")
+	errNotSubscribed  = errors.New("policy consumer has not subscribed yet")
+)
 
 type PolicyIssuedHandler interface {
 	Execute(ctx context.Context, quoteID, policyID int64) error
@@ -33,6 +37,7 @@ type Consumer struct {
 	logger     *slog.Logger
 	minBackoff time.Duration
 	maxBackoff time.Duration
+	subscribed atomic.Bool
 }
 
 func NewConsumer(url string, timeout time.Duration, handler PolicyIssuedHandler, logger *slog.Logger) *Consumer {
@@ -67,6 +72,13 @@ func (c *Consumer) Run(ctx context.Context) {
 	}
 }
 
+func (c *Consumer) Ready(context.Context) error {
+	if !c.subscribed.Load() {
+		return errNotSubscribed
+	}
+	return nil
+}
+
 func (c *Consumer) consume(ctx context.Context) (subscribed bool, err error) {
 	conn, err := dial(c.url, consumerConnectionName, c.timeout)
 	if err != nil {
@@ -78,6 +90,7 @@ func (c *Consumer) consume(ctx context.Context) (subscribed bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("subscribe: %w", err)
 	}
+	c.subscribed.Store(true)
 	for delivery := range deliveries {
 		if ctx.Err() != nil {
 			break
