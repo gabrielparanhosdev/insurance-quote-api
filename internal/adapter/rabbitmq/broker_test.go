@@ -11,14 +11,14 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
-	"github.com/testcontainers/testcontainers-go"
 	tcrabbitmq "github.com/testcontainers/testcontainers-go/modules/rabbitmq"
+
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 const (
-	rabbitmqImage = "rabbitmq:4.4.1-management-alpine"
-	exchange      = "insurance.events"
-	timeout       = 5 * time.Second
+	exchange = "insurance.events"
+	timeout  = 5 * time.Second
 )
 
 type broker struct {
@@ -29,19 +29,8 @@ type broker struct {
 
 func startBroker(t *testing.T) broker {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("integration test needs Docker; skipped with -short")
-	}
 	ctx := context.Background()
-
-	container, err := tcrabbitmq.Run(ctx, rabbitmqImage,
-		tcrabbitmq.WithAdminUsername("quotes"),
-		tcrabbitmq.WithAdminPassword("quotes"),
-	)
-	testcontainers.CleanupContainer(t, container)
-	if err != nil {
-		t.Fatalf("start rabbitmq: %v", err)
-	}
+	container := testsupport.StartRabbitMQ(t)
 	url, err := container.AmqpURL(ctx)
 	if err != nil {
 		t.Fatalf("amqp url: %v", err)
