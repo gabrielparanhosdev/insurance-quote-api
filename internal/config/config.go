@@ -18,6 +18,7 @@ type Config struct {
 	CatalogRedisCacheTTL time.Duration
 	RedisAddr            string
 	RedisTimeout         time.Duration
+	DatabaseURL          string
 }
 
 func Load() (Config, error) {
@@ -31,6 +32,7 @@ func Load() (Config, error) {
 		CatalogRedisCacheTTL: env.duration("CATALOG_REDIS_CACHE_TTL", 5*time.Minute),
 		RedisAddr:            env.text("REDIS_ADDR", "localhost:6379"),
 		RedisTimeout:         env.duration("REDIS_TIMEOUT", 500*time.Millisecond),
+		DatabaseURL:          env.text("DATABASE_URL", "postgres://quotes:quotes@localhost:5432/quotes?sslmode=disable"),
 	}
 	return cfg, errors.Join(env.errs...)
 }

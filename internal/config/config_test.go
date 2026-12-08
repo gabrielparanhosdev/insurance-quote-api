@@ -17,6 +17,7 @@ var allKeys = []string{
 	"CATALOG_REDIS_CACHE_TTL",
 	"REDIS_ADDR",
 	"REDIS_TIMEOUT",
+	"DATABASE_URL",
 }
 
 func clearEnv(t *testing.T) {
@@ -41,6 +42,7 @@ func TestLoad(t *testing.T) {
 			CatalogRedisCacheTTL: 5 * time.Minute,
 			RedisAddr:            "localhost:6379",
 			RedisTimeout:         500 * time.Millisecond,
+			DatabaseURL:          "postgres://quotes:quotes@localhost:5432/quotes?sslmode=disable",
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)
@@ -57,6 +59,7 @@ func TestLoad(t *testing.T) {
 		t.Setenv("CATALOG_REDIS_CACHE_TTL", "15m")
 		t.Setenv("REDIS_ADDR", "redis:6379")
 		t.Setenv("REDIS_TIMEOUT", "250ms")
+		t.Setenv("DATABASE_URL", "postgres://app:secret@db:5432/quotes")
 
 		got, err := config.Load()
 
@@ -69,6 +72,7 @@ func TestLoad(t *testing.T) {
 			CatalogRedisCacheTTL: 15 * time.Minute,
 			RedisAddr:            "redis:6379",
 			RedisTimeout:         250 * time.Millisecond,
+			DatabaseURL:          "postgres://app:secret@db:5432/quotes",
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)

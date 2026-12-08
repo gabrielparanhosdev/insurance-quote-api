@@ -12,18 +12,21 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/memory"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/postgres"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/config"
 )
 
 const (
-	readHeaderTimeout = 5 * time.Second
-	shutdownTimeout   = 10 * time.Second
+	readHeaderTimeout   = 5 * time.Second
+	shutdownTimeout     = 10 * time.Second
+	databasePingTimeout = 5 * time.Second
 )
 
 func main() {
@@ -46,12 +49,21 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	pool, err := newDatabasePool(cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
 	redisClient := newRedisClient(cfg)
 	defer redisClient.Close()
 
+	productCatalog := newCatalog(cfg, redisClient, logger)
+	quotes := postgres.NewQuoteRepository(pool)
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           newHandler(newCatalog(cfg, redisClient, logger), docs, logger),
+		Handler:           newHandler(productCatalog, quotes, docs, logger),
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
 
@@ -69,6 +81,21 @@ func openDocs(dir string) (fs.FS, error) {
 	return docs, nil
 }
 
+func newDatabasePool(databaseURL string) (*pgxpool.Pool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), databasePingTimeout)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return pool, nil
+}
+
 func newRedisClient(cfg config.Config) redis.UniversalClient {
 	return redis.NewUniversalClient(&redis.UniversalOptions{
 		Addrs:        []string{cfg.RedisAddr},
@@ -84,8 +111,7 @@ func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *sl
 	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
 }
 
-func newHandler(productCatalog application.Catalog, docs fs.FS, logger *slog.Logger) http.Handler {
-	repository := memory.NewQuoteRepository()
+func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, docs fs.FS, logger *slog.Logger) http.Handler {
 	publisher := memory.NewLogPublisher(logger)
 
 	createQuote := application.NewCreateQuote(productCatalog, repository, publisher)
