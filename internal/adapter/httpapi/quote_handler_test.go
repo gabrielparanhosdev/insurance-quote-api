@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -109,6 +110,7 @@ func postQuote(t *testing.T, creator *fakeCreator, body []byte) *httptest.Respon
 	t.Helper()
 	handler := newQuoteHandler(creator, &fakeGetter{}, discardLogger())
 	request := httptest.NewRequest(http.MethodPost, "/quotes", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.create(recorder, request)
 	return recorder
@@ -217,6 +219,39 @@ func TestCreateQuoteHandler(t *testing.T) {
 				}
 				if len(creator.received) != 0 {
 					t.Fatalf("expected use case not called, got %v", creator.received)
+				}
+			})
+		}
+	})
+
+	t.Run("content type must be json", func(t *testing.T) {
+		for _, tt := range []struct {
+			contentType string
+			wantStatus  int
+		}{
+			{contentType: "", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "text/plain", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "application/xml", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "application/json-patch+json", wantStatus: http.StatusUnsupportedMediaType},
+			{contentType: "application/json", wantStatus: http.StatusCreated},
+			{contentType: "Application/JSON; charset=utf-8", wantStatus: http.StatusCreated},
+		} {
+			t.Run(cmp.Or(tt.contentType, "missing"), func(t *testing.T) {
+				creator := &fakeCreator{}
+				handler := newQuoteHandler(creator, &fakeGetter{}, discardLogger())
+				request := httptest.NewRequest(http.MethodPost, "/quotes", bytes.NewReader(readPayload(t)))
+				request.Header.Set("Content-Type", tt.contentType)
+				recorder := httptest.NewRecorder()
+
+				handler.create(recorder, request)
+
+				if recorder.Code != tt.wantStatus {
+					t.Fatalf("expected %d, got %d: %s", tt.wantStatus, recorder.Code, recorder.Body)
+				}
+				if tt.wantStatus == http.StatusUnsupportedMediaType {
+					if decodeProblem(t, recorder).Status != http.StatusUnsupportedMediaType || len(creator.received) != 0 {
+						t.Fatalf("expected 415 problem without calling the use case, got %s", recorder.Body)
+					}
 				}
 			})
 		}

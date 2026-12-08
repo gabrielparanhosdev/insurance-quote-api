@@ -58,6 +58,9 @@ func TestRouter(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
+			if tt.body != nil {
+				request.Header.Set("Content-Type", "application/json")
+			}
 
 			router.ServeHTTP(recorder, request)
 
