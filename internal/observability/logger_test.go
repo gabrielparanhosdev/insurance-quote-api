@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
@@ -128,6 +130,35 @@ func TestLoggerRequestID(t *testing.T) {
 		group, _ := line["quote"].(map[string]any)
 		if group["request_id"] != "req-123" {
 			t.Fatalf("expected the request id in the group, got %v", line)
+		}
+	})
+}
+
+func TestLoggerTraceContext(t *testing.T) {
+	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
+	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     spanID,
+		TraceFlags: trace.FlagsSampled,
+	}))
+
+	t.Run("adds the trace and span ids from the context", func(t *testing.T) {
+		line := logLine(t, ctx, func(logger *slog.Logger) { logger.InfoContext(ctx, "quote created") })
+
+		if line["trace_id"] != "4bf92f3577b34da6a3ce929d0e0e4736" || line["span_id"] != "00f067aa0ba902b7" {
+			t.Fatalf("expected the trace and span ids on the line, got %v", line)
+		}
+	})
+
+	t.Run("leaves the line alone without a span", func(t *testing.T) {
+		line := logLine(t, ctx, func(logger *slog.Logger) { logger.Info("quote created") })
+
+		if _, ok := line["trace_id"]; ok {
+			t.Fatalf("expected no trace id, got %v", line)
+		}
+		if _, ok := line["span_id"]; ok {
+			t.Fatalf("expected no span id, got %v", line)
 		}
 	})
 }

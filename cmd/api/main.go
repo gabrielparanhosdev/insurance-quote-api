@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
@@ -53,6 +55,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("config: %w", err)
 	}
 
+	shutdownTracing, err := observability.SetupTracing(ctx, appName, logger)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer flushTraces(shutdownTracing, logger)
+
 	docs, err := openDocs(cfg.DocsDir)
 	if err != nil {
 		return err
@@ -70,7 +78,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer publisher.Close()
 
-	redisClient := newRedisClient(cfg)
+	redisClient, err := newRedisClient(cfg)
+	if err != nil {
+		return err
+	}
 	defer redisClient.Close()
 
 	productCatalog := newCatalog(cfg, redisClient, logger)
@@ -129,17 +140,25 @@ func newDatabasePool(databaseURL string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-func newRedisClient(cfg config.Config) redis.UniversalClient {
-	return redis.NewUniversalClient(&redis.UniversalOptions{
+func newRedisClient(cfg config.Config) (redis.UniversalClient, error) {
+	client := redis.NewUniversalClient(&redis.UniversalOptions{
 		Addrs:        []string{cfg.RedisAddr},
 		DialTimeout:  cfg.RedisTimeout,
 		ReadTimeout:  cfg.RedisTimeout,
 		WriteTimeout: cfg.RedisTimeout,
 	})
+	if err := redisotel.InstrumentTracing(client); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("redis tracing: %w", err)
+	}
+	return client, nil
 }
 
 func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *slog.Logger) application.Catalog {
-	remote := catalog.NewClient(cfg.CatalogURL, &http.Client{Timeout: cfg.CatalogTimeout})
+	remote := catalog.NewClient(cfg.CatalogURL, &http.Client{
+		Timeout:   cfg.CatalogTimeout,
+		Transport: otelhttp.NewTransport(http.DefaultTransport),
+	})
 	shared := catalog.NewRedisCached(remote, redisClient, cfg.CatalogRedisCacheTTL, logger)
 	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
 }
@@ -171,4 +190,12 @@ func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+func flushTraces(shutdown func(context.Context) error, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := shutdown(ctx); err != nil {
+		logger.WarnContext(ctx, "traces not flushed", observability.MsgID("tracing.flush_failed"), "error", err)
+	}
 }

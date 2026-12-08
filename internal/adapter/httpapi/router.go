@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
@@ -22,7 +24,7 @@ func NewRouter(creator QuoteCreator, getter QuoteGetter, checks map[string]Readi
 	mux.HandleFunc("POST /quotes", quotes.create)
 	mux.HandleFunc("GET /quotes/{id}", quotes.get)
 	mux.Handle("GET /docs/", docsHandler(docs))
-	return withRequestID(withAccessLog(logger, withMetrics(metrics, withSecurityHeaders(mux))))
+	return withTracing(withRequestID(withAccessLog(logger, withMetrics(metrics, withSecurityHeaders(otelhttp.RouteMiddleware(mux))))))
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {

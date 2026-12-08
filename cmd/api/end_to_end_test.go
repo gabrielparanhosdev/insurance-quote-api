@@ -36,6 +36,7 @@ type api struct {
 	baseURL     string
 	databaseURL string
 	rabbitmqURL string
+	collector   *testsupport.Collector
 	stop        func() error
 }
 
@@ -113,6 +114,9 @@ func startAPI(t *testing.T) api {
 	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("RABBITMQ_URL", rabbitmqURL)
 	t.Setenv("OUTBOX_POLL_INTERVAL", "100ms")
+	collector := testsupport.StartCollector(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
+	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "100")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -125,6 +129,7 @@ func startAPI(t *testing.T) api {
 		baseURL:     "http://127.0.0.1:" + port,
 		databaseURL: databaseURL,
 		rabbitmqURL: rabbitmqURL,
+		collector:   collector,
 		stop: sync.OnceValue(func() error {
 			cancel()
 			<-done
@@ -331,6 +336,38 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("traces a quote through the catalog and its cache", func(t *testing.T) {
+		channel := app.channel(t)
+		app.createQuote(t)
+		receive(t, channel, "quote.received")
+
+		var server testsupport.Span
+		eventually(t, "the POST /quotes span", func() bool {
+			for _, span := range app.collector.Spans() {
+				if span.Name == "POST /quotes" {
+					server = span
+					return true
+				}
+			}
+			return false
+		})
+		var catalog, cache int
+		for _, span := range app.collector.Spans() {
+			if span.TraceID != server.TraceID {
+				continue
+			}
+			if span.Kind == "SPAN_KIND_CLIENT" && strings.HasPrefix(span.Attributes["url.full"], os.Getenv("CATALOG_URL")) {
+				catalog++
+			}
+			if span.Attributes["db.system.name"] == "redis" || span.Attributes["db.system"] == "redis" {
+				cache++
+			}
+		}
+		if server.Service != "insurance-quote-api" || server.Kind != "SPAN_KIND_SERVER" || catalog != 2 || cache == 0 {
+			t.Fatalf("expected the server span with 2 catalog calls and the cache under it, got %+v with %d catalog and %d cache spans", server, catalog, cache)
+		}
+	})
+
 	t.Run("attaches the issued policy to the quote it created", func(t *testing.T) {
 		channel := app.channel(t)
 		created := app.createQuote(t)
@@ -361,7 +398,7 @@ func TestEndToEnd(t *testing.T) {
 		exposition := app.scrape(t)
 		for _, want := range []string{
 			`policy_issued_messages_total{outcome="attached"} 1`,
-			`http_server_request_duration_seconds_count{code="201",method="POST",route="/quotes"} 1`,
+			`http_server_request_duration_seconds_count{code="201",method="POST",route="/quotes"} 2`,
 		} {
 			if !strings.Contains(exposition, want+"\n") {
 				t.Errorf("expected %q in /metrics", want)
