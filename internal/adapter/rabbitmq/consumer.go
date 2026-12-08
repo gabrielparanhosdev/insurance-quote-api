@@ -15,8 +15,8 @@ import (
 const (
 	consumerConnectionName = "insurance-quote-api-consumer"
 	prefetchCount          = 10
-	firstRetry             = time.Second
-	slowestRetry           = 30 * time.Second
+	defaultMinBackoff      = time.Second
+	defaultMaxBackoff      = 30 * time.Second
 )
 
 var errConnectionLost = errors.New("connection lost")
@@ -40,8 +40,8 @@ func NewConsumer(url string, timeout time.Duration, handler PolicyIssuedHandler,
 		timeout:    timeout,
 		handler:    handler,
 		logger:     logger,
-		minBackoff: firstRetry,
-		maxBackoff: slowestRetry,
+		minBackoff: defaultMinBackoff,
+		maxBackoff: defaultMaxBackoff,
 	}
 }
 
@@ -66,7 +66,7 @@ func (c *Consumer) Run(ctx context.Context) {
 	}
 }
 
-func (c *Consumer) consume(ctx context.Context) (bool, error) {
+func (c *Consumer) consume(ctx context.Context) (subscribed bool, err error) {
 	conn, err := dial(c.url, consumerConnectionName, c.timeout)
 	if err != nil {
 		return false, err

@@ -22,7 +22,7 @@ import (
 const (
 	policyQueue      = "policy.issued"
 	deadLetterQueue  = "policy.issued.dlq"
-	retryBackoff     = 10 * time.Millisecond
+	minBackoff       = 10 * time.Millisecond
 	disconnectedLog  = "policy consumer disconnected"
 	attachedLog      = "policy attached"
 	deadLetteredLog  = "policy.issued dead lettered"
@@ -119,10 +119,10 @@ func assertLogged(t *testing.T, logs *logRecorder, message string, want map[stri
 	}
 }
 
-func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, timeout, backoff time.Duration) func() {
+func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, timeout, minimum time.Duration) func() {
 	t.Helper()
 	consumer := rabbitmq.NewConsumer(brokerURL, timeout, h, slog.New(logs))
-	consumer.SetBackoff(backoff, 4*backoff)
+	consumer.SetBackoff(minimum, 4*minimum)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -148,7 +148,7 @@ func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, 
 func (b broker) consume(t *testing.T, vhost string, h *handler) (func(), *logRecorder) {
 	t.Helper()
 	logs := &logRecorder{}
-	stop := runConsumer(t, b.url+"/"+vhost, h, logs, timeout, retryBackoff)
+	stop := runConsumer(t, b.url+"/"+vhost, h, logs, timeout, minBackoff)
 	b.waitConsuming(t, vhost)
 	return stop, logs
 }
@@ -409,7 +409,7 @@ func TestConsumer(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}}
-		runConsumer(t, b.url+"/"+vhost, h, logs, 500*time.Millisecond, retryBackoff)
+		runConsumer(t, b.url+"/"+vhost, h, logs, 500*time.Millisecond, minBackoff)
 		b.waitConsuming(t, vhost)
 
 		b.issuePolicy(t, vhost, validPolicyIssue)
@@ -424,7 +424,7 @@ func TestConsumer(t *testing.T) {
 		vhost := vhostName(t)
 		logs := &logRecorder{}
 		h := &handler{}
-		runConsumer(t, b.url+"/"+vhost, h, logs, timeout, retryBackoff)
+		runConsumer(t, b.url+"/"+vhost, h, logs, timeout, minBackoff)
 		waitUntil(t, func() bool { return len(logs.retries()) >= 4 })
 
 		b.vhost(t)
@@ -437,11 +437,11 @@ func TestConsumer(t *testing.T) {
 
 		waitUntil(t, func() bool { return len(h.attachments()) == 1 })
 		retries := logs.retries()
-		if want := []time.Duration{retryBackoff, 2 * retryBackoff, 4 * retryBackoff, 4 * retryBackoff}; !slices.Equal(retries[:4], want) {
+		if want := []time.Duration{minBackoff, 2 * minBackoff, 4 * minBackoff, 4 * minBackoff}; !slices.Equal(retries[:4], want) {
 			t.Fatalf("expected retries %v, got %v", want, retries[:4])
 		}
-		if retries[before] != retryBackoff {
-			t.Fatalf("expected the backoff to start over at %v after connecting, got %v", retryBackoff, retries[before])
+		if retries[before] != minBackoff {
+			t.Fatalf("expected the backoff to start over at %v after connecting, got %v", minBackoff, retries[before])
 		}
 		for _, err := range logs.attr(disconnectedLog, "error")[:before] {
 			if !strings.Contains(err.String(), "dial") {
@@ -456,7 +456,7 @@ func TestConsumer(t *testing.T) {
 			t.Fatalf("declare conflicting queue: %v", err)
 		}
 		logs := &logRecorder{}
-		runConsumer(t, b.url+"/"+vhost, &handler{}, logs, timeout, retryBackoff)
+		runConsumer(t, b.url+"/"+vhost, &handler{}, logs, timeout, minBackoff)
 		waitUntil(t, func() bool { return len(logs.retries()) >= 2 })
 
 		b.admin(t, http.MethodDelete, "queues/"+url.PathEscape(vhost)+"/"+policyQueue, "")
@@ -470,7 +470,7 @@ func TestConsumer(t *testing.T) {
 	t.Run("stops while consuming without reporting a disconnect", func(t *testing.T) {
 		vhost := b.vhost(t)
 		logs := &logRecorder{}
-		stop := runConsumer(t, b.url+"/"+vhost, &handler{}, logs, timeout, retryBackoff)
+		stop := runConsumer(t, b.url+"/"+vhost, &handler{}, logs, timeout, minBackoff)
 		b.waitConsuming(t, vhost)
 
 		stop()
