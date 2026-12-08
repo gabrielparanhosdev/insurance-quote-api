@@ -14,11 +14,7 @@ import (
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
 
-const (
-	connectionName = "insurance-quote-api"
-	exchangeName   = "insurance.events"
-	quoteReceived  = "quote.received"
-)
+const publisherConnectionName = "insurance-quote-api"
 
 var errNotConfirmed = errors.New("broker refused the message")
 
@@ -61,14 +57,17 @@ func (p *Publisher) Close() error {
 }
 
 func (p *Publisher) connect() error {
-	conn, err := dial(p.url, connectionName, p.timeout)
+	conn, err := dial(p.url, publisherConnectionName, p.timeout)
 	if err != nil {
 		return err
 	}
 
 	channel, err := conn.Channel()
 	if err == nil {
-		err = declareTopology(channel)
+		err = channel.Confirm(false)
+	}
+	if err == nil {
+		err = declareQuoteReceivedTopology(channel)
 	}
 	if err != nil {
 		_ = conn.Close()
@@ -77,15 +76,6 @@ func (p *Publisher) connect() error {
 
 	p.conn, p.channel = conn, channel
 	return nil
-}
-
-func declareTopology(channel *amqp.Channel) error {
-	return declare(
-		func() error { return channel.Confirm(false) },
-		func() error { return declareExchange(channel, exchangeName, amqp.ExchangeTopic) },
-		func() error { return declareQuorumQueue(channel, quoteReceived, nil) },
-		func() error { return channel.QueueBind(quoteReceived, quoteReceived, exchangeName, false, nil) },
-	)
 }
 
 func (p *Publisher) publish(ctx context.Context, message envelope) error {
@@ -117,7 +107,7 @@ func (p *Publisher) send(ctx context.Context, message envelope, body []byte) (*a
 		return nil, err
 	}
 
-	confirmation, err := p.channel.PublishWithDeferredConfirmWithContext(ctx, exchangeName, message.eventType, false, false, amqp.Publishing{
+	confirmation, err := p.channel.PublishWithDeferredConfirmWithContext(ctx, eventsExchange, message.eventType, false, false, amqp.Publishing{
 		ContentType:  "application/json",
 		DeliveryMode: amqp.Persistent,
 		MessageId:    message.id,

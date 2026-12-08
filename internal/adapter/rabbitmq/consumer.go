@@ -14,10 +14,6 @@ import (
 
 const (
 	consumerConnectionName = "insurance-quote-api-consumer"
-	policyIssued           = "policy.issued"
-	deadLetterExchange     = "insurance.events.dlx"
-	deadLetterQueue        = "policy.issued.dlq"
-	deliveryLimit          = 5
 	prefetchCount          = 10
 	firstRetry             = time.Second
 	slowestRetry           = 30 * time.Second
@@ -93,31 +89,15 @@ func (c *Consumer) consume(ctx context.Context) (bool, error) {
 func subscribe(ctx context.Context, conn *amqp.Connection) (<-chan amqp.Delivery, error) {
 	channel, err := conn.Channel()
 	if err == nil {
-		err = declarePolicyTopology(channel)
+		err = declarePolicyIssuedTopology(channel)
+	}
+	if err == nil {
+		err = channel.Qos(prefetchCount, 0, false)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return channel.ConsumeWithContext(ctx, policyIssued, "", false, false, false, false, nil)
-}
-
-func declarePolicyTopology(channel *amqp.Channel) error {
-	return declare(
-		func() error { return declareExchange(channel, exchangeName, amqp.ExchangeTopic) },
-		func() error { return declareExchange(channel, deadLetterExchange, amqp.ExchangeDirect) },
-		func() error { return declareQuorumQueue(channel, deadLetterQueue, nil) },
-		func() error { return channel.QueueBind(deadLetterQueue, policyIssued, deadLetterExchange, false, nil) },
-		func() error {
-			return declareQuorumQueue(channel, policyIssued, amqp.Table{
-				"x-dead-letter-exchange": deadLetterExchange,
-				"x-dead-letter-strategy": "at-least-once",
-				amqp.QueueOverflowArg:    amqp.QueueOverflowRejectPublish,
-				"x-delivery-limit":       deliveryLimit,
-			})
-		},
-		func() error { return channel.QueueBind(policyIssued, policyIssued, exchangeName, false, nil) },
-		func() error { return channel.Qos(prefetchCount, 0, false) },
-	)
 }
 
 func (c *Consumer) handle(ctx context.Context, delivery amqp.Delivery) {
