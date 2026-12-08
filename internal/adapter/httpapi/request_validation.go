@@ -9,10 +9,16 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-const msgRequired = "is required"
+const (
+	msgRequired     = "is required"
+	msgInvalidEmail = "must be a valid email address"
+	msgInvalidDate  = "must be a date in YYYY-MM-DD format"
+)
 
 var validationMessages = map[string]string{
 	"required": msgRequired,
+	"email":    msgInvalidEmail,
+	"datetime": msgInvalidDate,
 }
 
 var requestValidator = newRequestValidator()
