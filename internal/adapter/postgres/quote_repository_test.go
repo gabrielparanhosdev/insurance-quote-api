@@ -55,6 +55,21 @@ func startDatabase(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+func rejectOutbox(t *testing.T, pool *pgxpool.Pool, trigger string) {
+	t.Helper()
+	for _, statement := range []string{
+		`CREATE FUNCTION reject_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'outbox unavailable'; END $$`,
+		"CREATE " + trigger + " EXECUTE FUNCTION reject_outbox()",
+	} {
+		if _, err := pool.Exec(context.Background(), statement); err != nil {
+			t.Fatalf("break outbox: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DROP TRIGGER reject_outbox ON outbox; DROP FUNCTION reject_outbox()")
+	})
+}
+
 func canceledContext() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -116,6 +131,48 @@ func TestQuoteRepository(t *testing.T) {
 		}
 		if premium != 7525 || fire != 25_000_000 || document != "36205578900" {
 			t.Fatalf("expected 7525, 25000000 and 36205578900, got %d, %d and %q", premium, fire, document)
+		}
+	})
+
+	t.Run("save records quote.received in the outbox", func(t *testing.T) {
+		quote, _, _ := domaintest.ValidScenario()
+		saved, _ := repository.Save(ctx, quote)
+
+		var eventType, document string
+		var version int
+		var occurredAt time.Time
+		var payloadID, premium int64
+		err := pool.QueryRow(ctx, `
+			SELECT event_type, uuid_extract_version(id), occurred_at,
+				(payload->>'id')::bigint, (payload->>'total_monthly_premium_amount_cents')::bigint,
+				payload->'customer'->>'document_number'
+			FROM outbox WHERE aggregate_id = $1`, saved.ID).Scan(&eventType, &version, &occurredAt, &payloadID, &premium, &document)
+
+		if err != nil {
+			t.Fatalf("read outbox: %v", err)
+		}
+		if eventType != "quote.received" || version != 7 {
+			t.Fatalf("expected quote.received with a uuid v7 id, got %q and version %d", eventType, version)
+		}
+		if !occurredAt.Equal(saved.CreatedAt) {
+			t.Fatalf("expected the event to occur at %v, got %v", saved.CreatedAt, occurredAt)
+		}
+		if payloadID != saved.ID || premium != 7525 || document != "36205578900" {
+			t.Fatalf("expected snapshot of quote %d, got id %d, premium %d and document %q", saved.ID, payloadID, premium, document)
+		}
+	})
+
+	t.Run("quote is not saved when its event cannot be recorded", func(t *testing.T) {
+		rejectOutbox(t, pool, "TRIGGER reject_outbox BEFORE INSERT ON outbox FOR EACH ROW")
+		var before, after int64
+		_ = pool.QueryRow(ctx, "SELECT count(*) FROM quotes").Scan(&before)
+		quote, _, _ := domaintest.ValidScenario()
+
+		_, err := repository.Save(ctx, quote)
+
+		_ = pool.QueryRow(ctx, "SELECT count(*) FROM quotes").Scan(&after)
+		if err == nil || after != before {
+			t.Fatalf("expected save to fail without storing the quote, got %d quotes before and %d after (%v)", before, after, err)
 		}
 	})
 

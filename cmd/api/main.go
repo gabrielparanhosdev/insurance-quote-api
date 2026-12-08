@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,8 +18,8 @@ import (
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
-	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/memory"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/postgres"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/config"
 )
@@ -58,18 +59,31 @@ func run(logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	publisher, err := rabbitmq.NewPublisher(cfg.RabbitMQURL, cfg.RabbitMQTimeout)
+	if err != nil {
+		return fmt.Errorf("rabbitmq: %w", err)
+	}
+	defer publisher.Close()
+
 	redisClient := newRedisClient(cfg)
 	defer redisClient.Close()
 
 	productCatalog := newCatalog(cfg, redisClient, logger)
 	quotes := postgres.NewQuoteRepository(pool)
+	relay := application.NewOutboxRelay(postgres.NewOutbox(pool), publisher, cfg.OutboxPollInterval, cfg.OutboxBatchSize, logger)
 
 	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	return serve(ctx, srv, logger)
+	var relaying sync.WaitGroup
+	relaying.Go(func() { relay.Run(ctx) })
+
+	err = serve(ctx, srv, logger)
+	stop()
+	relaying.Wait()
+	return err
 }
 
 func newServer(addr string, handler http.Handler) *http.Server {
@@ -122,9 +136,7 @@ func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *sl
 }
 
 func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, docs fs.FS, logger *slog.Logger) http.Handler {
-	publisher := memory.NewLogPublisher(logger)
-
-	createQuote := application.NewCreateQuote(productCatalog, repository, publisher)
+	createQuote := application.NewCreateQuote(productCatalog, repository)
 	getQuote := application.NewGetQuote(repository)
 
 	return httpapi.NewRouter(createQuote, getQuote, docs, logger)

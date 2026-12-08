@@ -11,11 +11,10 @@ import (
 type CreateQuote struct {
 	catalog    Catalog
 	repository QuoteRepository
-	publisher  EventPublisher
 }
 
-func NewCreateQuote(catalog Catalog, repository QuoteRepository, publisher EventPublisher) *CreateQuote {
-	return &CreateQuote{catalog: catalog, repository: repository, publisher: publisher}
+func NewCreateQuote(catalog Catalog, repository QuoteRepository) *CreateQuote {
+	return &CreateQuote{catalog: catalog, repository: repository}
 }
 
 func (uc *CreateQuote) Execute(ctx context.Context, quote domain.Quote) (domain.Quote, error) {
@@ -42,10 +41,6 @@ func (uc *CreateQuote) Execute(ctx context.Context, quote domain.Quote) (domain.
 	saved, err := uc.repository.Save(ctx, quote)
 	if err != nil {
 		return domain.Quote{}, fmt.Errorf("save quote: %w", err)
-	}
-
-	if err := uc.publisher.PublishQuoteReceived(ctx, saved); err != nil {
-		return domain.Quote{}, fmt.Errorf("publish quote received: %w", err)
 	}
 
 	return saved, nil
