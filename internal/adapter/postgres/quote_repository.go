@@ -35,6 +35,13 @@ const (
 		q.coverages, q.assistances, q.customer, q.created_at, q.updated_at`
 
 	selectQuote = `SELECT ` + quoteColumns + ` FROM quotes q WHERE q.id = $1`
+
+	attachPolicy = `
+		UPDATE quotes
+		SET insurance_policy_id = coalesce(insurance_policy_id, $2),
+			updated_at = CASE WHEN insurance_policy_id IS NULL THEN now() ELSE updated_at END
+		WHERE id = $1
+		RETURNING insurance_policy_id`
 )
 
 type QuoteRepository struct {
@@ -74,6 +81,21 @@ func (r *QuoteRepository) FindByID(ctx context.Context, id int64) (domain.Quote,
 		return domain.Quote{}, fmt.Errorf("select quote %d: %w", id, err)
 	}
 	return quote, nil
+}
+
+func (r *QuoteRepository) AttachPolicy(ctx context.Context, quoteID, policyID int64) error {
+	var attached int64
+	err := r.pool.QueryRow(ctx, attachPolicy, quoteID, policyID).Scan(&attached)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrQuoteNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("update quote %d: %w", quoteID, err)
+	}
+	if attached != policyID {
+		return domain.ErrPolicyAlreadyAttached
+	}
+	return nil
 }
 
 func scanQuote(row pgx.Row, leading ...any) (domain.Quote, error) {

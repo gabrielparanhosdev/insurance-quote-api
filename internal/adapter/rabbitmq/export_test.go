@@ -1,6 +1,9 @@
 package rabbitmq
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 func (p *Publisher) Disconnected() bool {
 	p.mu.Lock()
@@ -10,4 +13,8 @@ func (p *Publisher) Disconnected() bool {
 
 func (p *Publisher) Publish(ctx context.Context, eventType string, payload any) error {
 	return p.publish(ctx, envelope{eventType: eventType, payload: payload})
+}
+
+func (c *Consumer) SetBackoff(minimum, maximum time.Duration) {
+	c.minBackoff, c.maxBackoff = minimum, maximum
 }

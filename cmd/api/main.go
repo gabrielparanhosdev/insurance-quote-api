@@ -71,18 +71,20 @@ func run(logger *slog.Logger) error {
 	productCatalog := newCatalog(cfg, redisClient, logger)
 	quotes := postgres.NewQuoteRepository(pool)
 	relay := application.NewOutboxRelay(postgres.NewOutbox(pool), publisher, cfg.OutboxPollInterval, cfg.OutboxBatchSize, logger)
+	consumer := rabbitmq.NewConsumer(cfg.RabbitMQURL, cfg.RabbitMQTimeout, application.NewAttachPolicy(quotes), logger)
 
 	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var relaying sync.WaitGroup
-	relaying.Go(func() { relay.Run(ctx) })
+	var workers sync.WaitGroup
+	workers.Go(func() { relay.Run(ctx) })
+	workers.Go(func() { consumer.Run(ctx) })
 
 	err = serve(ctx, srv, logger)
 	stop()
-	relaying.Wait()
+	workers.Wait()
 	return err
 }
 
