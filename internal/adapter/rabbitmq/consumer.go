@@ -82,6 +82,9 @@ func (c *Consumer) consume(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("subscribe: %w", err)
 	}
 	for delivery := range deliveries {
+		if ctx.Err() != nil {
+			break
+		}
 		c.handle(ctx, delivery)
 	}
 	return true, errConnectionLost
@@ -118,20 +121,25 @@ func declarePolicyTopology(channel *amqp.Channel) error {
 }
 
 func (c *Consumer) handle(ctx context.Context, delivery amqp.Delivery) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
+	defer cancel()
+
+	attrs := []any{"message_id", delivery.MessageId}
 	message, err := decodePolicyIssued(delivery.Body)
 	if err == nil {
+		attrs = append(attrs, "quote_id", message.QuoteID, "policy_id", message.PolicyID, "issued_at", message.IssuedAt)
 		err = c.handler.Execute(ctx, message.QuoteID, message.PolicyID)
 	}
 
 	switch {
 	case err == nil:
-		c.logger.InfoContext(ctx, "policy attached", "quote_id", message.QuoteID, "policy_id", message.PolicyID, "issued_at", message.IssuedAt)
+		c.logger.InfoContext(ctx, "policy attached", attrs...)
 		_ = delivery.Ack(false)
 	case rejected(err):
-		c.logger.WarnContext(ctx, "policy.issued dead lettered", "error", err)
+		c.logger.WarnContext(ctx, "policy.issued dead lettered", append(attrs, "error", err)...)
 		_ = delivery.Reject(false)
 	default:
-		c.logger.ErrorContext(ctx, "policy.issued requeued", "error", err)
+		c.logger.ErrorContext(ctx, "policy.issued requeued", append(attrs, "error", err)...)
 		_ = delivery.Reject(true)
 	}
 }

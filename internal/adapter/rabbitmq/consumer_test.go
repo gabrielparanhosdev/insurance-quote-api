@@ -24,6 +24,10 @@ const (
 	deadLetterQueue  = "policy.issued.dlq"
 	retryBackoff     = 10 * time.Millisecond
 	disconnectedLog  = "policy consumer disconnected"
+	attachedLog      = "policy attached"
+	deadLetteredLog  = "policy.issued dead lettered"
+	requeuedLog      = "policy.issued requeued"
+	policyMessageID  = "019b0f6e-5c00-7000-8000-000000000002"
 	validPolicyIssue = `{"policy_id": 756969, "quote_id": 22345, "issued_at": "2026-12-08T10:00:00Z"}`
 )
 
@@ -34,17 +38,18 @@ type attachment struct {
 type handler struct {
 	mu    sync.Mutex
 	calls []attachment
-	fail  func(call int) error
+	fail  func(ctx context.Context, call int) error
 }
 
-func (h *handler) Execute(_ context.Context, quoteID, policyID int64) error {
+func (h *handler) Execute(ctx context.Context, quoteID, policyID int64) error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.calls = append(h.calls, attachment{quoteID: quoteID, policyID: policyID})
+	call := len(h.calls)
+	h.mu.Unlock()
 	if h.fail == nil {
 		return nil
 	}
-	return h.fail(len(h.calls))
+	return h.fail(ctx, call)
 }
 
 func (h *handler) attachments() []attachment {
@@ -76,14 +81,25 @@ func (r *logRecorder) attr(message, key string) []slog.Value {
 	defer r.mu.Unlock()
 	var values []slog.Value
 	for _, record := range r.records {
+		if record.Message != message {
+			continue
+		}
 		record.Attrs(func(attr slog.Attr) bool {
-			if record.Message == message && attr.Key == key {
+			if attr.Key == key {
 				values = append(values, attr.Value)
 			}
 			return true
 		})
 	}
 	return values
+}
+
+func (r *logRecorder) texts(message, key string) []string {
+	var texts []string
+	for _, value := range r.attr(message, key) {
+		texts = append(texts, value.String())
+	}
+	return texts
 }
 
 func (r *logRecorder) retries() []time.Duration {
@@ -94,7 +110,16 @@ func (r *logRecorder) retries() []time.Duration {
 	return delays
 }
 
-func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, backoff time.Duration) func() {
+func assertLogged(t *testing.T, logs *logRecorder, message string, want map[string]string) {
+	t.Helper()
+	for key, value := range want {
+		if got := logs.texts(message, key); !slices.Equal(got, []string{value}) {
+			t.Fatalf("expected %q logged with %s=%s, got %v", message, key, value, got)
+		}
+	}
+}
+
+func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, timeout, backoff time.Duration) func() {
 	t.Helper()
 	consumer := rabbitmq.NewConsumer(brokerURL, timeout, h, slog.New(logs))
 	consumer.SetBackoff(backoff, 4*backoff)
@@ -120,11 +145,12 @@ func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, 
 	return stop
 }
 
-func (b broker) consume(t *testing.T, vhost string, h *handler) func() {
+func (b broker) consume(t *testing.T, vhost string, h *handler) (func(), *logRecorder) {
 	t.Helper()
-	stop := runConsumer(t, b.url+"/"+vhost, h, &logRecorder{}, retryBackoff)
+	logs := &logRecorder{}
+	stop := runConsumer(t, b.url+"/"+vhost, h, logs, timeout, retryBackoff)
 	b.waitConsuming(t, vhost)
-	return stop
+	return stop, logs
 }
 
 func (b broker) waitConsuming(t *testing.T, vhost string) {
@@ -149,6 +175,7 @@ func (b broker) issuePolicy(t *testing.T, vhost, body string) {
 	t.Helper()
 	err := b.channel(t, vhost).PublishWithContext(context.Background(), exchange, policyQueue, false, false, amqp.Publishing{
 		ContentType: "application/json",
+		MessageId:   policyMessageID,
 		Body:        []byte(body),
 	})
 	if err != nil {
@@ -239,7 +266,7 @@ func TestConsumer(t *testing.T) {
 	t.Run("attaches the issued policy and acks the message", func(t *testing.T) {
 		vhost := b.vhost(t)
 		h := &handler{}
-		stop := b.consume(t, vhost, h)
+		stop, logs := b.consume(t, vhost, h)
 
 		b.issuePolicy(t, vhost, validPolicyIssue)
 
@@ -251,6 +278,7 @@ func TestConsumer(t *testing.T) {
 		if pending, dead := b.pending(t, vhost, policyQueue), b.pending(t, vhost, deadLetterQueue); pending != 0 || dead != 0 {
 			t.Fatalf("expected the message acked, got %d pending and %d dead lettered", pending, dead)
 		}
+		assertLogged(t, logs, attachedLog, map[string]string{"message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
 	})
 
 	for _, tc := range []struct {
@@ -271,8 +299,8 @@ func TestConsumer(t *testing.T) {
 	} {
 		t.Run("dead letters "+tc.name, func(t *testing.T) {
 			vhost := b.vhost(t)
-			h := &handler{fail: func(int) error { return tc.fail }}
-			b.consume(t, vhost, h)
+			h := &handler{fail: func(context.Context, int) error { return tc.fail }}
+			_, logs := b.consume(t, vhost, h)
 
 			b.issuePolicy(t, vhost, tc.body)
 
@@ -283,18 +311,33 @@ func TestConsumer(t *testing.T) {
 			if calls := len(h.attachments()); calls != tc.calls {
 				t.Fatalf("expected %d attach calls, got %d", tc.calls, calls)
 			}
+			want := map[string]string{"message_id": policyMessageID}
+			if tc.calls > 0 {
+				want["quote_id"], want["policy_id"] = "22345", "756969"
+			}
+			assertLogged(t, logs, deadLetteredLog, want)
+			if quoteIDs := logs.texts(deadLetteredLog, "quote_id"); tc.calls == 0 && len(quoteIDs) > 0 {
+				t.Fatalf("expected no quote_id for a message that was not decoded, got %v", quoteIDs)
+			}
+			reason := "invalid policy.issued message"
+			if tc.fail != nil {
+				reason = tc.fail.Error()
+			}
+			if errs := logs.texts(deadLetteredLog, "error"); len(errs) != 1 || !strings.Contains(errs[0], reason) {
+				t.Fatalf("expected the reason %q logged, got %v", reason, errs)
+			}
 		})
 	}
 
 	t.Run("requeues a message whose attach failed for a transient reason", func(t *testing.T) {
 		vhost := b.vhost(t)
-		h := &handler{fail: func(call int) error {
+		h := &handler{fail: func(_ context.Context, call int) error {
 			if call == 1 {
 				return errors.New("database unavailable")
 			}
 			return nil
 		}}
-		stop := b.consume(t, vhost, h)
+		stop, logs := b.consume(t, vhost, h)
 
 		b.issuePolicy(t, vhost, validPolicyIssue)
 
@@ -303,11 +346,12 @@ func TestConsumer(t *testing.T) {
 		if pending, dead := b.pending(t, vhost, policyQueue), b.pending(t, vhost, deadLetterQueue); pending != 0 || dead != 0 {
 			t.Fatalf("expected the retried message acked, got %d pending and %d dead lettered", pending, dead)
 		}
+		assertLogged(t, logs, requeuedLog, map[string]string{"message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
 	})
 
 	t.Run("dead letters a message that keeps failing after the delivery limit", func(t *testing.T) {
 		vhost := b.vhost(t)
-		h := &handler{fail: func(int) error { return errors.New("database unavailable") }}
+		h := &handler{fail: func(context.Context, int) error { return errors.New("database unavailable") }}
 		b.consume(t, vhost, h)
 
 		b.issuePolicy(t, vhost, validPolicyIssue)
@@ -321,11 +365,66 @@ func TestConsumer(t *testing.T) {
 		}
 	})
 
+	t.Run("finishes the message in flight and leaves the rest queued when stopped", func(t *testing.T) {
+		vhost := b.vhost(t)
+		started, release := make(chan struct{}, 1), make(chan struct{})
+		h := &handler{fail: func(ctx context.Context, _ int) error {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}}
+		stop, logs := b.consume(t, vhost, h)
+		b.issuePolicy(t, vhost, validPolicyIssue)
+		b.issuePolicy(t, vhost, validPolicyIssue)
+		<-started
+		waitUntil(t, func() bool { return b.pending(t, vhost, policyQueue) == 0 })
+
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			stop()
+		}()
+		time.Sleep(100 * time.Millisecond)
+		close(release)
+		<-stopped
+
+		if calls := len(h.attachments()); calls != 1 {
+			t.Fatalf("expected only the message in flight to be handled, got %d attach calls", calls)
+		}
+		assertLogged(t, logs, attachedLog, map[string]string{"message_id": policyMessageID})
+		waitUntil(t, func() bool { return b.pending(t, vhost, policyQueue) == 1 })
+	})
+
+	t.Run("requeues a message that takes longer than the timeout", func(t *testing.T) {
+		vhost := b.vhost(t)
+		logs := &logRecorder{}
+		h := &handler{fail: func(ctx context.Context, _ int) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+		runConsumer(t, b.url+"/"+vhost, h, logs, 500*time.Millisecond, retryBackoff)
+		b.waitConsuming(t, vhost)
+
+		b.issuePolicy(t, vhost, validPolicyIssue)
+
+		waitUntil(t, func() bool { return len(logs.texts(requeuedLog, "error")) > 0 })
+		if err := logs.texts(requeuedLog, "error")[0]; !strings.Contains(err, context.DeadlineExceeded.Error()) {
+			t.Fatalf("expected the attach to time out, got %s", err)
+		}
+	})
+
 	t.Run("retries with growing backoff and starts over once connected", func(t *testing.T) {
 		vhost := vhostName(t)
 		logs := &logRecorder{}
 		h := &handler{}
-		runConsumer(t, b.url+"/"+vhost, h, logs, retryBackoff)
+		runConsumer(t, b.url+"/"+vhost, h, logs, timeout, retryBackoff)
 		waitUntil(t, func() bool { return len(logs.retries()) >= 4 })
 
 		b.vhost(t)
@@ -357,7 +456,7 @@ func TestConsumer(t *testing.T) {
 			t.Fatalf("declare conflicting queue: %v", err)
 		}
 		logs := &logRecorder{}
-		runConsumer(t, b.url+"/"+vhost, &handler{}, logs, retryBackoff)
+		runConsumer(t, b.url+"/"+vhost, &handler{}, logs, timeout, retryBackoff)
 		waitUntil(t, func() bool { return len(logs.retries()) >= 2 })
 
 		b.admin(t, http.MethodDelete, "queues/"+url.PathEscape(vhost)+"/"+policyQueue, "")
@@ -371,7 +470,7 @@ func TestConsumer(t *testing.T) {
 	t.Run("stops while consuming without reporting a disconnect", func(t *testing.T) {
 		vhost := b.vhost(t)
 		logs := &logRecorder{}
-		stop := runConsumer(t, b.url+"/"+vhost, &handler{}, logs, retryBackoff)
+		stop := runConsumer(t, b.url+"/"+vhost, &handler{}, logs, timeout, retryBackoff)
 		b.waitConsuming(t, vhost)
 
 		stop()
@@ -383,7 +482,7 @@ func TestConsumer(t *testing.T) {
 
 	t.Run("waits the backoff before retrying and stops while waiting", func(t *testing.T) {
 		logs := &logRecorder{}
-		stop := runConsumer(t, "amqp://quotes:quotes@127.0.0.1:1/", &handler{}, logs, time.Hour)
+		stop := runConsumer(t, "amqp://quotes:quotes@127.0.0.1:1/", &handler{}, logs, timeout, time.Hour)
 		waitUntil(t, func() bool { return len(logs.retries()) > 0 })
 		time.Sleep(100 * time.Millisecond)
 
