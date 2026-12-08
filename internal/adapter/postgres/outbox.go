@@ -6,13 +6,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
 
 const (
 	selectPendingEvents = `
-		SELECT o.id::text, o.occurred_at, ` + quoteColumns + `
+		SELECT o.trace_context, o.id::text, o.occurred_at, ` + quoteColumns + `
 		FROM outbox o
 		CROSS JOIN LATERAL jsonb_populate_record(NULL::quotes, o.payload) q
 		WHERE o.event_type = $1
@@ -39,15 +41,17 @@ func (o *Outbox) RelayQuoteReceived(ctx context.Context, limit int, publish func
 	defer tx.Rollback(context.WithoutCancel(ctx))
 
 	rows, _ := tx.Query(ctx, selectPendingEvents, quoteReceived, limit)
-	events, err := pgx.CollectRows(rows, scanQuoteReceived)
+	events, err := pgx.CollectRows(rows, scanPendingEvent)
 	if err != nil {
 		return 0, fmt.Errorf("select pending events: %w", err)
 	}
 
 	relayed := 0
 	var publishErr error
-	for _, event := range events {
-		if publishErr = publish(ctx, event); publishErr != nil {
+	for _, pending := range events {
+		event := pending.event
+		traced := otel.GetTextMapPropagator().Extract(ctx, pending.traceContext)
+		if publishErr = publish(traced, event); publishErr != nil {
 			publishErr = fmt.Errorf("publish event %s: %w", event.ID, publishErr)
 			break
 		}
@@ -63,10 +67,15 @@ func (o *Outbox) RelayQuoteReceived(ctx context.Context, limit int, publish func
 	return relayed, publishErr
 }
 
-func scanQuoteReceived(row pgx.CollectableRow) (domain.QuoteReceived, error) {
-	var event domain.QuoteReceived
-	quote, err := scanQuote(row, &event.ID, &event.OccurredAt)
-	event.Quote = quote
-	event.OccurredAt = event.OccurredAt.UTC()
-	return event, err
+type pendingEvent struct {
+	event        domain.QuoteReceived
+	traceContext propagation.MapCarrier
+}
+
+func scanPendingEvent(row pgx.CollectableRow) (pendingEvent, error) {
+	var pending pendingEvent
+	quote, err := scanQuote(row, &pending.traceContext, &pending.event.ID, &pending.event.OccurredAt)
+	pending.event.Quote = quote
+	pending.event.OccurredAt = pending.event.OccurredAt.UTC()
+	return pending, err
 }

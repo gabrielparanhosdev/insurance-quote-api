@@ -9,6 +9,9 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
@@ -119,9 +122,20 @@ func subscribe(ctx context.Context, conn *amqp.Connection) (<-chan amqp.Delivery
 func (c *Consumer) handle(ctx context.Context, delivery amqp.Delivery) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
 	defer cancel()
+	ctx, span := tracer().Start(otel.GetTextMapPropagator().Extract(ctx, headerCarrier(delivery.Headers)), "process "+policyIssued,
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(
+			semconv.MessagingSystemNameRabbitMQ,
+			semconv.MessagingOperationTypeProcess,
+			semconv.MessagingOperationName("process"),
+			semconv.MessagingDestinationName(policyIssued),
+			semconv.MessagingMessageID(delivery.MessageId),
+		),
+	)
 
 	attrs := []any{"message_id", delivery.MessageId}
 	message, err := decodePolicyIssued(delivery.Body)
+	defer func() { endSpan(span, err) }()
 	if err == nil {
 		attrs = append(attrs, "quote_id", message.QuoteID, "policy_id", message.PolicyID, "issued_at", message.IssuedAt)
 		err = c.handler.Execute(ctx, message.QuoteID, message.PolicyID)

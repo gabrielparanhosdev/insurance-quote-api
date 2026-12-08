@@ -15,10 +15,14 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 const (
@@ -180,9 +184,15 @@ func (b broker) waitConsuming(t *testing.T, vhost string) {
 
 func (b broker) issuePolicy(t *testing.T, vhost, body string) {
 	t.Helper()
+	b.issueTracedPolicy(t, vhost, body, nil)
+}
+
+func (b broker) issueTracedPolicy(t *testing.T, vhost, body string, headers amqp.Table) {
+	t.Helper()
 	err := b.channel(t, vhost).PublishWithContext(context.Background(), exchange, policyQueue, false, false, amqp.Publishing{
 		ContentType: "application/json",
 		MessageId:   policyMessageID,
+		Headers:     headers,
 		Body:        []byte(body),
 	})
 	if err != nil {
@@ -473,6 +483,44 @@ func TestConsumer(t *testing.T) {
 			t.Fatalf("expected subscribe error, got %s", err)
 		}
 	})
+
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status codes.Code
+	}{
+		{name: "continues the trace of an attached policy", body: validPolicyIssue, status: codes.Unset},
+		{name: "marks a dead lettered policy as failed", body: `{"policy_id":`, status: codes.Error},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := testsupport.RecordSpans(t)
+			vhost := b.vhost(t)
+			stop, _ := b.consume(t, vhost, &handler{})
+
+			b.issueTracedPolicy(t, vhost, tc.body, amqp.Table{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"})
+			waitUntil(t, func() bool { return len(recorder.Ended()) == 1 })
+			stop()
+
+			span := recorder.Ended()[0]
+			if span.Name() != "process policy.issued" || span.SpanKind() != trace.SpanKindConsumer || span.Status().Code != tc.status {
+				t.Fatalf("expected a process policy.issued consumer span with status %v, got %q kind %v status %v", tc.status, span.Name(), span.SpanKind(), span.Status())
+			}
+			if span.SpanContext().TraceID().String() != "4bf92f3577b34da6a3ce929d0e0e4736" || span.Parent().SpanID().String() != "00f067aa0ba902b7" {
+				t.Fatalf("expected the span under the trace of the message, got trace %s parent %s", span.SpanContext().TraceID(), span.Parent().SpanID())
+			}
+			for key, want := range map[attribute.Key]string{
+				"messaging.system.name":      "rabbitmq",
+				"messaging.operation.type":   "process",
+				"messaging.operation.name":   "process",
+				"messaging.destination.name": policyQueue,
+				"messaging.message.id":       policyMessageID,
+			} {
+				if got, _ := testsupport.SpanAttribute(span, key); got.AsString() != want {
+					t.Errorf("expected %s = %q, got %q", key, want, got.AsString())
+				}
+			}
+		})
+	}
 
 	t.Run("counts every message by outcome", func(t *testing.T) {
 		vhost := b.vhost(t)

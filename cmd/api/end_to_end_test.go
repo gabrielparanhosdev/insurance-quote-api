@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -273,11 +274,12 @@ func eventually(t *testing.T, what string, condition func() bool) {
 	}
 }
 
-func issuePolicy(t *testing.T, channel *amqp.Channel, quoteID, policyID int64) {
+func issuePolicy(t *testing.T, channel *amqp.Channel, quoteID, policyID int64, headers amqp.Table) {
 	t.Helper()
 	err := channel.PublishWithContext(context.Background(), "insurance.events", "policy.issued", false, false, amqp.Publishing{
 		ContentType: "application/json",
 		MessageId:   fmt.Sprintf("policy-%d", policyID),
+		Headers:     headers,
 		Body:        fmt.Appendf(nil, `{"policy_id":%d,"quote_id":%d,"issued_at":"2026-12-08T10:00:00Z"}`, policyID, quoteID),
 	})
 	if err != nil {
@@ -336,10 +338,11 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("traces a quote through the catalog and its cache", func(t *testing.T) {
+	t.Run("traces a quote through the catalog, the cache and the broker", func(t *testing.T) {
 		channel := app.channel(t)
-		app.createQuote(t)
-		receive(t, channel, "quote.received")
+		created := app.createQuote(t)
+		message := receive(t, channel, "quote.received")
+		issuePolicy(t, channel, created.ID, 756968, amqp.Table{"traceparent": message.Headers["traceparent"]})
 
 		var server testsupport.Span
 		eventually(t, "the POST /quotes span", func() bool {
@@ -351,10 +354,19 @@ func TestEndToEnd(t *testing.T) {
 			}
 			return false
 		})
-		var catalog, cache int
+		eventually(t, "the policy.issued span", func() bool {
+			return slices.ContainsFunc(app.collector.Spans(), func(span testsupport.Span) bool { return span.Name == "process policy.issued" })
+		})
+		var catalog, cache, published, processed int
 		for _, span := range app.collector.Spans() {
 			if span.TraceID != server.TraceID {
 				continue
+			}
+			if span.Name == "publish insurance.events" && span.Kind == "SPAN_KIND_PRODUCER" && span.Attributes["messaging.message.id"] == message.MessageId {
+				published++
+			}
+			if span.Name == "process policy.issued" && span.Kind == "SPAN_KIND_CONSUMER" {
+				processed++
 			}
 			if span.Kind == "SPAN_KIND_CLIENT" && strings.HasPrefix(span.Attributes["url.full"], os.Getenv("CATALOG_URL")) {
 				catalog++
@@ -363,8 +375,8 @@ func TestEndToEnd(t *testing.T) {
 				cache++
 			}
 		}
-		if server.Service != "insurance-quote-api" || server.Kind != "SPAN_KIND_SERVER" || catalog != 2 || cache == 0 {
-			t.Fatalf("expected the server span with 2 catalog calls and the cache under it, got %+v with %d catalog and %d cache spans", server, catalog, cache)
+		if server.Service != "insurance-quote-api" || server.Kind != "SPAN_KIND_SERVER" || catalog != 2 || cache == 0 || published != 1 || processed != 1 {
+			t.Fatalf("expected one trace from the request to the policy, got %+v with %d catalog, %d cache, %d publish and %d process spans", server, catalog, cache, published, processed)
 		}
 	})
 
@@ -382,7 +394,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 
 		policyID := int64(756969)
-		issuePolicy(t, channel, created.ID, policyID)
+		issuePolicy(t, channel, created.ID, policyID, nil)
 
 		var attached quote
 		eventually(t, "the policy on the quote", func() bool {
@@ -397,7 +409,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 		exposition := app.scrape(t)
 		for _, want := range []string{
-			`policy_issued_messages_total{outcome="attached"} 1`,
+			`policy_issued_messages_total{outcome="attached"} 2`,
 			`http_server_request_duration_seconds_count{code="201",method="POST",route="/quotes"} 2`,
 		} {
 			if !strings.Contains(exposition, want+"\n") {
@@ -440,7 +452,7 @@ func TestEndToEnd(t *testing.T) {
 		created := app.createQuote(t)
 		lock, waiting := lockQuote(t, app.databaseURL, created.ID)
 		policyID := int64(756970)
-		issuePolicy(t, channel, created.ID, policyID)
+		issuePolicy(t, channel, created.ID, policyID, nil)
 		eventually(t, "the consumer waiting on the locked quote", func() bool { return waiting() == 1 })
 
 		stopped := make(chan error, 1)

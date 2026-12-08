@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 )
@@ -24,8 +26,8 @@ const (
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			RETURNING *
 		), recorded AS (
-			INSERT INTO outbox (event_type, aggregate_id, payload)
-			SELECT $9, id, to_jsonb(inserted) FROM inserted
+			INSERT INTO outbox (event_type, aggregate_id, payload, trace_context)
+			SELECT $9, id, to_jsonb(inserted), $10 FROM inserted
 		)
 		SELECT id, created_at, updated_at FROM inserted`
 
@@ -53,6 +55,8 @@ func NewQuoteRepository(pool *pgxpool.Pool) *QuoteRepository {
 }
 
 func (r *QuoteRepository) Save(ctx context.Context, quote domain.Quote) (domain.Quote, error) {
+	traceContext := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(ctx, traceContext)
 	err := r.pool.QueryRow(ctx, insertQuote,
 		quote.ProductID,
 		quote.OfferID,
@@ -63,6 +67,7 @@ func (r *QuoteRepository) Save(ctx context.Context, quote domain.Quote) (domain.
 		quote.Assistances,
 		customerRecord(quote.Customer),
 		quoteReceived,
+		traceContext,
 	).Scan(&quote.ID, &quote.CreatedAt, &quote.UpdatedAt)
 	if err != nil {
 		return domain.Quote{}, fmt.Errorf("insert quote: %w", err)

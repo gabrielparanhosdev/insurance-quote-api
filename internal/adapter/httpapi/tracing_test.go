@@ -6,37 +6,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/propagation"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
-
-func recordSpans(t *testing.T) *tracetest.SpanRecorder {
-	t.Helper()
-	provider, propagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-	recorder := tracetest.NewSpanRecorder()
-	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
-	otel.SetTextMapPropagator(propagation.TraceContext{})
-	t.Cleanup(func() {
-		otel.SetTracerProvider(provider)
-		otel.SetTextMapPropagator(propagator)
-	})
-	return recorder
-}
-
-func spanAttribute(span sdktrace.ReadOnlySpan, key attribute.Key) (attribute.Value, bool) {
-	for _, attr := range span.Attributes() {
-		if attr.Key == key {
-			return attr.Value, true
-		}
-	}
-	return attribute.Value{}, false
-}
 
 func TestTracing(t *testing.T) {
 	for _, tt := range []struct {
@@ -51,7 +25,7 @@ func TestTracing(t *testing.T) {
 		{name: "keeps the method alone without a route", method: http.MethodGet, path: "/policies", wantName: "GET", status: http.StatusNotFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			recorder := recordSpans(t)
+			recorder := testsupport.RecordSpans(t)
 
 			newTestRouter(t).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, nil))
 
@@ -59,18 +33,18 @@ func TestTracing(t *testing.T) {
 			if len(spans) != 1 || spans[0].Name() != tt.wantName || spans[0].SpanKind() != trace.SpanKindServer {
 				t.Fatalf("expected one server span %q, got %v", tt.wantName, spans)
 			}
-			route, found := spanAttribute(spans[0], "http.route")
+			route, found := testsupport.SpanAttribute(spans[0], "http.route")
 			if tt.route != "" && route.AsString() != tt.route || tt.route == "" && found {
 				t.Errorf("expected route %q, got %v", tt.route, route)
 			}
-			if status, _ := spanAttribute(spans[0], "http.response.status_code"); status.AsInt64() != tt.status {
+			if status, _ := testsupport.SpanAttribute(spans[0], "http.response.status_code"); status.AsInt64() != tt.status {
 				t.Errorf("expected status %d, got %v", tt.status, status)
 			}
 		})
 	}
 
 	t.Run("leaves probes and scrapes out", func(t *testing.T) {
-		recorder := recordSpans(t)
+		recorder := testsupport.RecordSpans(t)
 		router := newTestRouter(t)
 
 		for _, path := range []string{"/health", "/ready", "/metrics"} {
@@ -83,7 +57,7 @@ func TestTracing(t *testing.T) {
 	})
 
 	t.Run("continues the trace of the caller", func(t *testing.T) {
-		recorder := recordSpans(t)
+		recorder := testsupport.RecordSpans(t)
 		request := httptest.NewRequest(http.MethodGet, "/quotes/22345", nil)
 		request.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 
@@ -96,7 +70,7 @@ func TestTracing(t *testing.T) {
 	})
 
 	t.Run("puts the trace on the log lines of the request", func(t *testing.T) {
-		recorder := recordSpans(t)
+		recorder := testsupport.RecordSpans(t)
 		var output bytes.Buffer
 		router := NewRouter(&fakeCreator{}, &fakeGetter{}, nil, testDocs, observability.NewLogger(&output, "insurance-quote-api"), observability.NewMetrics())
 

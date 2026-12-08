@@ -9,10 +9,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/postgres"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain/domaintest"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
 var errBrokerDown = errors.New("broker down")
@@ -91,6 +94,39 @@ func TestOutbox(t *testing.T) {
 		}
 		if pending := pendingIDs(t, pool); len(pending) != 0 {
 			t.Fatalf("expected empty outbox, got %v", pending)
+		}
+	})
+
+	t.Run("hands each event the trace that recorded it", func(t *testing.T) {
+		testsupport.RecordSpans(t)
+		if _, err := pool.Exec(ctx, "TRUNCATE outbox"); err != nil {
+			t.Fatalf("clear outbox: %v", err)
+		}
+		quote, _, _ := domaintest.ValidScenario()
+		traced, span := otel.Tracer("test").Start(ctx, "POST /quotes")
+		if _, err := repository.Save(traced, quote); err != nil {
+			t.Fatalf("save traced quote: %v", err)
+		}
+		span.End()
+		if _, err := repository.Save(ctx, quote); err != nil {
+			t.Fatalf("save untraced quote: %v", err)
+		}
+		var relayed []trace.SpanContext
+
+		_, err := outbox.RelayQuoteReceived(ctx, 10, func(ctx context.Context, _ domain.QuoteReceived) error {
+			relayed = append(relayed, trace.SpanContextFromContext(ctx))
+			return nil
+		})
+
+		if err != nil || len(relayed) != 2 {
+			t.Fatalf("expected two relayed events, got %d (%v)", len(relayed), err)
+		}
+		recorded := span.SpanContext()
+		if !relayed[0].IsRemote() || relayed[0].TraceID() != recorded.TraceID() || relayed[0].SpanID() != recorded.SpanID() || !relayed[0].IsSampled() {
+			t.Fatalf("expected the first event under trace %s span %s, got %+v", recorded.TraceID(), recorded.SpanID(), relayed[0])
+		}
+		if relayed[1].IsValid() {
+			t.Fatalf("expected no trace on the untraced event, got %+v", relayed[1])
 		}
 	})
 
