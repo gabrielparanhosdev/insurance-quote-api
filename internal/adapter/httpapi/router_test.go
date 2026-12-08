@@ -27,7 +27,7 @@ func newTestRouter(t *testing.T) http.Handler {
 	quote := loadQuoteRequest(t).toDomain()
 	quote.ID = 22345
 	getter := &fakeGetter{quotes: map[int64]domain.Quote{22345: quote}}
-	return NewRouter(&fakeCreator{}, getter, nil, testDocs, discardLogger())
+	return NewRouter(&fakeCreator{}, getter, nil, testDocs, discardLogger(), observability.NewMetrics())
 }
 
 var securityHeaders = map[string]string{
@@ -48,6 +48,8 @@ func TestRouter(t *testing.T) {
 		{name: "health rejects post", method: http.MethodPost, path: "/health", wantStatus: http.StatusMethodNotAllowed},
 		{name: "ready", method: http.MethodGet, path: "/ready", wantStatus: http.StatusOK},
 		{name: "ready rejects post", method: http.MethodPost, path: "/ready", wantStatus: http.StatusMethodNotAllowed},
+		{name: "metrics", method: http.MethodGet, path: "/metrics", wantStatus: http.StatusOK},
+		{name: "metrics rejects post", method: http.MethodPost, path: "/metrics", wantStatus: http.StatusMethodNotAllowed},
 		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), wantStatus: http.StatusCreated},
 		{name: "get quote", method: http.MethodGet, path: "/quotes/22345", wantStatus: http.StatusOK},
 		{name: "get quote with invalid id", method: http.MethodGet, path: "/quotes/abc", wantStatus: http.StatusBadRequest},
@@ -131,7 +133,7 @@ func TestDocsRoutes(t *testing.T) {
 
 func TestDocsServeProjectFiles(t *testing.T) {
 	docs := os.DirFS(testsupport.ProjectPath(t, "api"))
-	router := NewRouter(&fakeCreator{}, &fakeGetter{}, nil, docs, discardLogger())
+	router := NewRouter(&fakeCreator{}, &fakeGetter{}, nil, docs, discardLogger(), observability.NewMetrics())
 
 	for path, want := range map[string]string{
 		"/docs/":             `url: "openapi.yaml"`,
@@ -214,7 +216,7 @@ func TestRequestID(t *testing.T) {
 		var output bytes.Buffer
 		logger := observability.NewLogger(&output, "insurance-quote-api")
 		getter := &fakeGetter{err: errors.New("find quote 1: connection refused")}
-		router := NewRouter(&fakeCreator{}, getter, nil, testDocs, logger)
+		router := NewRouter(&fakeCreator{}, getter, nil, testDocs, logger, observability.NewMetrics())
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/quotes/1", nil)
 		request.Header.Set("X-Request-ID", "req-123")

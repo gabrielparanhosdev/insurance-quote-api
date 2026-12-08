@@ -22,7 +22,7 @@ func down(context.Context) error { return errors.New("dial tcp 127.0.0.1:5432: c
 func serveReady(t *testing.T, checks map[string]ReadinessCheck) (*httptest.ResponseRecorder, *bytes.Buffer) {
 	t.Helper()
 	var output bytes.Buffer
-	router := NewRouter(&fakeCreator{}, &fakeGetter{}, checks, testDocs, observability.NewLogger(&output, "insurance-quote-api"))
+	router := NewRouter(&fakeCreator{}, &fakeGetter{}, checks, testDocs, observability.NewLogger(&output, "insurance-quote-api"), observability.NewMetrics())
 	request := httptest.NewRequest(http.MethodGet, "/ready", nil)
 	request.Header.Set("X-Request-ID", "req-ready")
 	recorder := httptest.NewRecorder()

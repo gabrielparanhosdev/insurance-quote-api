@@ -11,6 +11,7 @@ servers:
 tags:
   - name: quotes
   - name: health
+  - name: observability
 paths:
   /health:
     get:
@@ -74,6 +75,30 @@ paths:
                 checks:
                   consumer: up
                   database: down
+  /metrics:
+    get:
+      tags: [observability]
+      operationId: getMetrics
+      summary: Prometheus metrics
+      description: >-
+        Request durations by method, route and status code, policy.issued
+        messages by outcome, and the Go runtime and process metrics, in the
+        Prometheus text exposition format.
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: The current metrics
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                http_server_request_duration_seconds_count{code="201",method="POST",route="/quotes"} 1
+                policy_issued_messages_total{outcome="attached"} 1
   /quotes:
     post:
       tags: [quotes]

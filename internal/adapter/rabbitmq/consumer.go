@@ -35,17 +35,19 @@ type Consumer struct {
 	timeout    time.Duration
 	handler    PolicyIssuedHandler
 	logger     *slog.Logger
+	metrics    *observability.Metrics
 	minBackoff time.Duration
 	maxBackoff time.Duration
 	subscribed atomic.Bool
 }
 
-func NewConsumer(url string, timeout time.Duration, handler PolicyIssuedHandler, logger *slog.Logger) *Consumer {
+func NewConsumer(url string, timeout time.Duration, handler PolicyIssuedHandler, logger *slog.Logger, metrics *observability.Metrics) *Consumer {
 	return &Consumer{
 		url:        url,
 		timeout:    timeout,
 		handler:    handler,
 		logger:     logger,
+		metrics:    metrics,
 		minBackoff: defaultMinBackoff,
 		maxBackoff: defaultMaxBackoff,
 	}
@@ -128,12 +130,15 @@ func (c *Consumer) handle(ctx context.Context, delivery amqp.Delivery) {
 	switch {
 	case err == nil:
 		c.logger.InfoContext(ctx, "policy attached", append(attrs, observability.MsgID("policy.attached"))...)
+		c.metrics.CountPolicyMessage(observability.PolicyAttached)
 		_ = delivery.Ack(false)
 	case rejected(err):
 		c.logger.WarnContext(ctx, "policy.issued dead lettered", append(attrs, observability.MsgID("policy.dead_lettered"), "error", err)...)
+		c.metrics.CountPolicyMessage(observability.PolicyDeadLettered)
 		_ = delivery.Reject(false)
 	default:
 		c.logger.ErrorContext(ctx, "policy.issued requeued", append(attrs, observability.MsgID("policy.requeued"), "error", err)...)
+		c.metrics.CountPolicyMessage(observability.PolicyRequeued)
 		_ = delivery.Reject(true)
 	}
 }

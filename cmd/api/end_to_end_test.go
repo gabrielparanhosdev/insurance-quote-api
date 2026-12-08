@@ -168,6 +168,16 @@ func (a api) healthy() bool {
 	return response.StatusCode == http.StatusOK
 }
 
+func (a api) scrape(t *testing.T) string {
+	t.Helper()
+	response, err := http.Get(a.baseURL + "/metrics")
+	if err != nil {
+		t.Fatalf("get /metrics: %v", err)
+	}
+	defer response.Body.Close()
+	return string(read(t, response, http.StatusOK))
+}
+
 func (a api) consuming(t *testing.T) bool {
 	t.Helper()
 	queue, err := a.channel(t).QueueDeclarePassive("policy.issued", true, false, false, false, nil)
@@ -347,6 +357,15 @@ func TestEndToEnd(t *testing.T) {
 		}
 		if dead := pending(t, channel, "policy.issued.dlq"); dead != 0 {
 			t.Fatalf("expected nothing dead lettered, got %d", dead)
+		}
+		exposition := app.scrape(t)
+		for _, want := range []string{
+			`policy_issued_messages_total{outcome="attached"} 1`,
+			`http_server_request_duration_seconds_count{code="201",method="POST",route="/quotes"} 1`,
+		} {
+			if !strings.Contains(exposition, want+"\n") {
+				t.Errorf("expected %q in /metrics", want)
+			}
 		}
 	})
 

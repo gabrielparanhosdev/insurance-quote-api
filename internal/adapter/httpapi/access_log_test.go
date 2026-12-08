@@ -51,17 +51,17 @@ func TestAccessLog(t *testing.T) {
 		route  string
 		status float64
 	}{
-		{name: "get quote", method: http.MethodGet, path: "/quotes/22345", route: "GET /quotes/{id}", status: http.StatusOK},
-		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), route: "POST /quotes", status: http.StatusCreated},
-		{name: "invalid id", method: http.MethodGet, path: "/quotes/abc", route: "GET /quotes/{id}", status: http.StatusBadRequest},
-		{name: "docs", method: http.MethodGet, path: "/docs/openapi.yaml", route: "GET /docs/", status: http.StatusOK},
+		{name: "get quote", method: http.MethodGet, path: "/quotes/22345", route: "/quotes/{id}", status: http.StatusOK},
+		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), route: "/quotes", status: http.StatusCreated},
+		{name: "invalid id", method: http.MethodGet, path: "/quotes/abc", route: "/quotes/{id}", status: http.StatusBadRequest},
+		{name: "docs", method: http.MethodGet, path: "/docs/openapi.yaml", route: "/docs/", status: http.StatusOK},
 		{name: "unknown path", method: http.MethodGet, path: "/policies", route: "", status: http.StatusNotFound},
 		{name: "method not allowed", method: http.MethodDelete, path: "/quotes/22345", route: "", status: http.StatusMethodNotAllowed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var output bytes.Buffer
 			getter := &fakeGetter{quotes: map[int64]domain.Quote{22345: quote}}
-			router := NewRouter(&fakeCreator{}, getter, nil, testDocs, observability.NewLogger(&output, "insurance-quote-api"))
+			router := NewRouter(&fakeCreator{}, getter, nil, testDocs, observability.NewLogger(&output, "insurance-quote-api"), observability.NewMetrics())
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
 			request.Header.Set("Content-Type", "application/json")
 
@@ -83,10 +83,10 @@ func TestAccessLog(t *testing.T) {
 		})
 	}
 
-	for _, probe := range []string{"/health", "/ready"} {
+	for _, probe := range []string{"/health", "/ready", "/metrics"} {
 		t.Run("leaves "+probe+" out at the default level", func(t *testing.T) {
 			var output bytes.Buffer
-			router := NewRouter(&fakeCreator{}, &fakeGetter{}, nil, testDocs, observability.NewLogger(&output, "insurance-quote-api"))
+			router := NewRouter(&fakeCreator{}, &fakeGetter{}, nil, testDocs, observability.NewLogger(&output, "insurance-quote-api"), observability.NewMetrics())
 
 			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, probe, nil))
 

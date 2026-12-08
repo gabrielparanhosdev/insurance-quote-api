@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
@@ -42,16 +43,25 @@ func withAccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 		next.ServeHTTP(recorder, r)
 
 		level := observability.LevelInformational
-		if r.Pattern == healthRoute || r.Pattern == readyRoute {
+		switch r.Pattern {
+		case healthRoute, readyRoute, metricsRoute:
 			level = observability.LevelDebug
 		}
 		logger.Log(r.Context(), level, "request completed",
 			observability.MsgID("http.request"),
 			"method", r.Method,
-			"route", r.Pattern,
+			"route", route(r),
 			"path", r.URL.Path,
 			"status", cmp.Or(recorder.status, http.StatusOK),
 			"duration_ms", float64(time.Since(started).Microseconds())/1000,
 		)
 	})
+}
+
+func route(r *http.Request) string {
+	_, path, found := strings.Cut(r.Pattern, " ")
+	if !found {
+		return r.Pattern
+	}
+	return path
 }

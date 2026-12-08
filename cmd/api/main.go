@@ -76,10 +76,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	productCatalog := newCatalog(cfg, redisClient, logger)
 	quotes := postgres.NewQuoteRepository(pool)
 	relay := application.NewOutboxRelay(postgres.NewOutbox(pool), publisher, cfg.OutboxPollInterval, cfg.OutboxBatchSize, logger)
-	consumer := rabbitmq.NewConsumer(cfg.RabbitMQURL, cfg.RabbitMQTimeout, application.NewAttachPolicy(quotes), logger)
+	metrics := observability.NewMetrics()
+	consumer := rabbitmq.NewConsumer(cfg.RabbitMQURL, cfg.RabbitMQTimeout, application.NewAttachPolicy(quotes), logger, metrics)
 
 	checks := map[string]httpapi.ReadinessCheck{"database": pool.Ping, "consumer": consumer.Ready}
-	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, checks, docs, logger))
+	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, checks, docs, logger, metrics))
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -143,11 +144,11 @@ func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *sl
 	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
 }
 
-func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, checks map[string]httpapi.ReadinessCheck, docs fs.FS, logger *slog.Logger) http.Handler {
+func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, checks map[string]httpapi.ReadinessCheck, docs fs.FS, logger *slog.Logger, metrics *observability.Metrics) http.Handler {
 	createQuote := application.NewCreateQuote(productCatalog, repository)
 	getQuote := application.NewGetQuote(repository)
 
-	return httpapi.NewRouter(createQuote, getQuote, checks, docs, logger)
+	return httpapi.NewRouter(createQuote, getQuote, checks, docs, logger, metrics)
 }
 
 func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {

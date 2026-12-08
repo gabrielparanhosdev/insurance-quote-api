@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
 const (
@@ -121,7 +123,7 @@ func assertLogged(t *testing.T, logs *logRecorder, message string, want map[stri
 
 func runConsumer(t *testing.T, brokerURL string, h *handler, logs *logRecorder, timeout, minimum time.Duration) func() {
 	t.Helper()
-	consumer := rabbitmq.NewConsumer(brokerURL, timeout, h, slog.New(logs))
+	consumer := rabbitmq.NewConsumer(brokerURL, timeout, h, slog.New(logs), observability.NewMetrics())
 	consumer.SetBackoff(minimum, 4*minimum)
 	return startConsumer(t, consumer)
 }
@@ -472,13 +474,46 @@ func TestConsumer(t *testing.T) {
 		}
 	})
 
+	t.Run("counts every message by outcome", func(t *testing.T) {
+		vhost := b.vhost(t)
+		h := &handler{fail: func(_ context.Context, call int) error {
+			if call == 2 {
+				return errors.New("database unavailable")
+			}
+			return nil
+		}}
+		metrics := observability.NewMetrics()
+		consumer := rabbitmq.NewConsumer(b.url+"/"+vhost, timeout, h, slog.New(&logRecorder{}), metrics)
+		startConsumer(t, consumer)
+		b.waitConsuming(t, vhost)
+
+		b.issuePolicy(t, vhost, validPolicyIssue)
+		waitUntil(t, func() bool { return len(h.attachments()) == 1 })
+		b.issuePolicy(t, vhost, `{"policy_id":`)
+		waitUntil(t, func() bool { return b.pending(t, vhost, deadLetterQueue) == 1 })
+		b.issuePolicy(t, vhost, validPolicyIssue)
+		waitUntil(t, func() bool { return len(h.attachments()) == 3 })
+
+		recorder := httptest.NewRecorder()
+		metrics.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		for _, want := range []string{
+			`policy_issued_messages_total{outcome="attached"} 2`,
+			`policy_issued_messages_total{outcome="dead_lettered"} 1`,
+			`policy_issued_messages_total{outcome="requeued"} 1`,
+		} {
+			if !strings.Contains(recorder.Body.String(), want+"\n") {
+				t.Errorf("expected %q in:\n%s", want, recorder.Body)
+			}
+		}
+	})
+
 	t.Run("is ready once subscribed and stays ready while reconnecting", func(t *testing.T) {
 		vhost := b.vhost(t)
 		if _, err := b.channel(t, vhost).QueueDeclare(policyQueue, true, false, false, false, nil); err != nil {
 			t.Fatalf("declare conflicting queue: %v", err)
 		}
 		logs := &logRecorder{}
-		consumer := rabbitmq.NewConsumer(b.url+"/"+vhost, timeout, &handler{}, slog.New(logs))
+		consumer := rabbitmq.NewConsumer(b.url+"/"+vhost, timeout, &handler{}, slog.New(logs), observability.NewMetrics())
 		consumer.SetBackoff(minBackoff, 4*minBackoff)
 		startConsumer(t, consumer)
 		waitUntil(t, func() bool { return len(logs.retries()) > 0 })

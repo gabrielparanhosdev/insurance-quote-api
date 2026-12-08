@@ -16,6 +16,7 @@ import (
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
@@ -64,6 +65,7 @@ func TestContract(t *testing.T) {
 	}{
 		{name: "health", method: http.MethodGet, path: "/health", validateRequest: true, wantStatus: http.StatusOK},
 		{name: "ready", method: http.MethodGet, path: "/ready", checks: map[string]ReadinessCheck{"database": up}, validateRequest: true, wantStatus: http.StatusOK},
+		{name: "metrics", method: http.MethodGet, path: "/metrics", validateRequest: true, wantStatus: http.StatusOK},
 		{name: "not ready", method: http.MethodGet, path: "/ready", checks: map[string]ReadinessCheck{"database": down}, validateRequest: true, wantStatus: http.StatusServiceUnavailable},
 		{name: "create quote", method: http.MethodPost, path: "/quotes", body: readPayload(t), validateRequest: true, wantStatus: http.StatusCreated},
 		{name: "create quote with malformed body", method: http.MethodPost, path: "/quotes", body: []byte(`{"product_id": `), wantStatus: http.StatusBadRequest},
@@ -87,7 +89,7 @@ func TestContract(t *testing.T) {
 			if getter == nil {
 				getter = &fakeGetter{quotes: map[int64]domain.Quote{storedQuote.ID: storedQuote}}
 			}
-			api := NewRouter(creator, getter, tt.checks, testDocs, discardLogger())
+			api := NewRouter(creator, getter, tt.checks, testDocs, discardLogger(), observability.NewMetrics())
 
 			request := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
 			if tt.body != nil {
