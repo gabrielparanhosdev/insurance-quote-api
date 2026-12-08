@@ -19,6 +19,7 @@ type Config struct {
 	RedisAddr            string
 	RedisTimeout         time.Duration
 	DatabaseURL          string
+	RabbitMQURL          string
 }
 
 func Load() (Config, error) {
@@ -33,6 +34,7 @@ func Load() (Config, error) {
 		RedisAddr:            env.text("REDIS_ADDR", "localhost:6379"),
 		RedisTimeout:         env.duration("REDIS_TIMEOUT", 500*time.Millisecond),
 		DatabaseURL:          env.required("DATABASE_URL"),
+		RabbitMQURL:          env.required("RABBITMQ_URL"),
 	}
 	return cfg, errors.Join(env.errs...)
 }

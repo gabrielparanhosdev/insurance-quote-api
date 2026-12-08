@@ -17,8 +17,8 @@ import (
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/catalog"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/httpapi"
-	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/memory"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/postgres"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/config"
 )
@@ -58,13 +58,19 @@ func run(logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	publisher, err := rabbitmq.NewPublisher(cfg.RabbitMQURL)
+	if err != nil {
+		return fmt.Errorf("rabbitmq: %w", err)
+	}
+	defer publisher.Close()
+
 	redisClient := newRedisClient(cfg)
 	defer redisClient.Close()
 
 	productCatalog := newCatalog(cfg, redisClient, logger)
 	quotes := postgres.NewQuoteRepository(pool)
 
-	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, docs, logger))
+	srv := newServer(":"+cfg.Port, newHandler(productCatalog, quotes, publisher, docs, logger))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -121,9 +127,7 @@ func newCatalog(cfg config.Config, redisClient redis.UniversalClient, logger *sl
 	return catalog.NewCached(shared, cfg.CatalogLocalCacheTTL)
 }
 
-func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, docs fs.FS, logger *slog.Logger) http.Handler {
-	publisher := memory.NewLogPublisher(logger)
-
+func newHandler(productCatalog application.Catalog, repository application.QuoteRepository, publisher application.EventPublisher, docs fs.FS, logger *slog.Logger) http.Handler {
 	createQuote := application.NewCreateQuote(productCatalog, repository, publisher)
 	getQuote := application.NewGetQuote(repository)
 

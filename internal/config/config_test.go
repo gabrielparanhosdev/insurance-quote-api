@@ -18,9 +18,13 @@ var allKeys = []string{
 	"REDIS_ADDR",
 	"REDIS_TIMEOUT",
 	"DATABASE_URL",
+	"RABBITMQ_URL",
 }
 
-const databaseURL = "postgres://app:secret@db:5432/quotes"
+const (
+	databaseURL = "postgres://app:secret@db:5432/quotes"
+	rabbitmqURL = "amqp://app:secret@broker:5672/"
+)
 
 func minimalEnv(t *testing.T) {
 	t.Helper()
@@ -28,6 +32,7 @@ func minimalEnv(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", databaseURL)
+	t.Setenv("RABBITMQ_URL", rabbitmqURL)
 }
 
 func TestLoad(t *testing.T) {
@@ -46,6 +51,7 @@ func TestLoad(t *testing.T) {
 			RedisAddr:            "localhost:6379",
 			RedisTimeout:         500 * time.Millisecond,
 			DatabaseURL:          databaseURL,
+			RabbitMQURL:          rabbitmqURL,
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)
@@ -75,20 +81,25 @@ func TestLoad(t *testing.T) {
 			RedisAddr:            "redis:6379",
 			RedisTimeout:         250 * time.Millisecond,
 			DatabaseURL:          databaseURL,
+			RabbitMQURL:          rabbitmqURL,
 		}
 		if err != nil || got != want {
 			t.Fatalf("expected %+v, got %+v (%v)", want, got, err)
 		}
 	})
 
-	t.Run("database url is required", func(t *testing.T) {
-		minimalEnv(t)
-		t.Setenv("DATABASE_URL", "")
+	t.Run("connection urls are required", func(t *testing.T) {
+		for _, key := range []string{"DATABASE_URL", "RABBITMQ_URL"} {
+			t.Run(key, func(t *testing.T) {
+				minimalEnv(t)
+				t.Setenv(key, "")
 
-		_, err := config.Load()
+				_, err := config.Load()
 
-		if err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
-			t.Fatalf("expected DATABASE_URL is required, got %v", err)
+				if err == nil || !strings.Contains(err.Error(), key+" is required") {
+					t.Fatalf("expected %s is required, got %v", key, err)
+				}
+			})
 		}
 	})
 
