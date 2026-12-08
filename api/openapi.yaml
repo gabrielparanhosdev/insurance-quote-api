@@ -17,9 +17,14 @@ paths:
       tags: [health]
       operationId: getHealth
       summary: Liveness check
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
       responses:
         "200":
           description: The API is up
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
           content:
             application/json:
               schema:
@@ -34,6 +39,8 @@ paths:
       tags: [quotes]
       operationId: createQuote
       summary: Create a quote
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
       description: >-
         Validates the quote against the catalog product and offer, stores it
         and publishes the quote.received event. All rule violations are
@@ -51,6 +58,8 @@ paths:
         "201":
           description: Quote created
           headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
             Location:
               description: Path of the created quote
               schema:
@@ -82,9 +91,13 @@ paths:
             format: int64
             minimum: 1
           example: 22345
+        - $ref: "#/components/parameters/RequestId"
       responses:
         "200":
           description: The quote, with the policy id once it is issued
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestId"
           content:
             application/json:
               schema:
@@ -231,9 +244,30 @@ components:
         - $ref: "#/components/schemas/Problem"
         - type: object
           required: [violations]
+  parameters:
+    RequestId:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: >-
+        Id to follow the request in the logs. Up to 64 letters, digits, dots,
+        underscores or hyphens; anything else is replaced by a generated one.
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,64}$"
+      example: gateway-7f3a
+  headers:
+    RequestId:
+      description: The request id sent by the caller, or the one generated for the request
+      schema:
+        type: string
+        example: K3QX7ZJ2M4ABCDEFGHJKLMNPQR
   responses:
     BadRequest:
       description: Malformed body, missing required fields or invalid id
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
       content:
         application/problem+json:
           schema:
@@ -250,12 +284,18 @@ components:
                 message: is required
     NotFound:
       description: Quote not found
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     UnsupportedMediaType:
       description: The request body is not application/json
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
       content:
         application/problem+json:
           schema:
@@ -267,6 +307,9 @@ components:
             detail: request body must be application/json
     UnprocessableEntity:
       description: The quote breaks one or more catalog rules
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
       content:
         application/problem+json:
           schema:
@@ -285,6 +328,9 @@ components:
                 value: "49.99"
     InternalServerError:
       description: Unexpected failure. Details are logged, not returned
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestId"
       content:
         application/problem+json:
           schema:

@@ -112,7 +112,7 @@ func TestOutboxRelay(t *testing.T) {
 			if len(f.outbox.limits) != 1 || len(f.publisher.published) != 0 {
 				t.Fatalf("expected one failed attempt, got %d attempts and %v", len(f.outbox.limits), f.publisher.published)
 			}
-			if logs := f.logs.String(); !strings.Contains(logs, "relay outbox failed") || !strings.Contains(logs, errInfra.Error()) {
+			if logs := f.logs.String(); !strings.Contains(logs, "relay outbox failed") || !strings.Contains(logs, "outbox.relay_failed") || !strings.Contains(logs, errInfra.Error()) {
 				t.Fatalf("expected the failure to be logged, got %q", logs)
 			}
 

@@ -22,9 +22,11 @@ import (
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/adapter/rabbitmq"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/application"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/config"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
 const (
+	appName             = "insurance-quote-api"
 	readHeaderTimeout   = 5 * time.Second
 	readTimeout         = 10 * time.Second
 	writeTimeout        = 15 * time.Second
@@ -34,13 +36,13 @@ const (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := observability.NewLogger(os.Stdout, appName)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
 	err := run(ctx, logger)
 	stop()
 	if err != nil {
-		logger.Error("server stopped with error", "error", err)
+		logger.Log(context.Background(), observability.LevelCritical, "server stopped with error", observability.MsgID("server.failed"), "error", err)
 		os.Exit(1)
 	}
 }
@@ -150,7 +152,7 @@ func newHandler(productCatalog application.Catalog, repository application.Quote
 func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("server listening", "addr", srv.Addr)
+		logger.Log(ctx, observability.LevelNotice, "server listening", observability.MsgID("server.listening"), "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -163,7 +165,7 @@ func serve(ctx context.Context, srv *http.Server, logger *slog.Logger) error {
 	case <-ctx.Done():
 	}
 
-	logger.Info("shutting down")
+	logger.Log(ctx, observability.LevelNotice, "shutting down", observability.MsgID("server.shutting_down"))
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)

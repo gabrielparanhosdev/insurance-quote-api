@@ -278,7 +278,7 @@ func TestConsumer(t *testing.T) {
 		if pending, dead := b.pending(t, vhost, policyQueue), b.pending(t, vhost, deadLetterQueue); pending != 0 || dead != 0 {
 			t.Fatalf("expected the message acked, got %d pending and %d dead lettered", pending, dead)
 		}
-		assertLogged(t, logs, attachedLog, map[string]string{"message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
+		assertLogged(t, logs, attachedLog, map[string]string{"msgid": "policy.attached", "message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
 	})
 
 	for _, tc := range []struct {
@@ -311,7 +311,7 @@ func TestConsumer(t *testing.T) {
 			if calls := len(h.attachments()); calls != tc.calls {
 				t.Fatalf("expected %d attach calls, got %d", tc.calls, calls)
 			}
-			want := map[string]string{"message_id": policyMessageID}
+			want := map[string]string{"msgid": "policy.dead_lettered", "message_id": policyMessageID}
 			if tc.calls > 0 {
 				want["quote_id"], want["policy_id"] = "22345", "756969"
 			}
@@ -346,7 +346,7 @@ func TestConsumer(t *testing.T) {
 		if pending, dead := b.pending(t, vhost, policyQueue), b.pending(t, vhost, deadLetterQueue); pending != 0 || dead != 0 {
 			t.Fatalf("expected the retried message acked, got %d pending and %d dead lettered", pending, dead)
 		}
-		assertLogged(t, logs, requeuedLog, map[string]string{"message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
+		assertLogged(t, logs, requeuedLog, map[string]string{"msgid": "policy.requeued", "message_id": policyMessageID, "quote_id": "22345", "policy_id": "756969"})
 	})
 
 	t.Run("dead letters a message that keeps failing after the delivery limit", func(t *testing.T) {
@@ -462,7 +462,7 @@ func TestConsumer(t *testing.T) {
 		b.admin(t, http.MethodDelete, "queues/"+url.PathEscape(vhost)+"/"+policyQueue, "")
 
 		b.waitConsuming(t, vhost)
-		if err := logs.attr(disconnectedLog, "error")[0].String(); !strings.Contains(err, "subscribe") {
+		if err := logs.attr(disconnectedLog, "error")[0].String(); !strings.Contains(err, "subscribe") || logs.texts(disconnectedLog, "msgid")[0] != "policy.consumer.disconnected" {
 			t.Fatalf("expected subscribe error, got %s", err)
 		}
 	})

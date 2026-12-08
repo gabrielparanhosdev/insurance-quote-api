@@ -1,12 +1,14 @@
 package catalog_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +25,7 @@ const redisTTL = 5 * time.Minute
 type redisFixture struct {
 	server *miniredis.Miniredis
 	client *redis.Client
+	logs   *bytes.Buffer
 }
 
 func newRedisFixture(t *testing.T) redisFixture {
@@ -30,11 +33,11 @@ func newRedisFixture(t *testing.T) redisFixture {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
 	t.Cleanup(func() { _ = client.Close() })
-	return redisFixture{server: server, client: client}
+	return redisFixture{server: server, client: client, logs: &bytes.Buffer{}}
 }
 
 func (f redisFixture) cached(next *countingCatalog) *catalog.RedisCached {
-	return catalog.NewRedisCached(next, f.client, redisTTL, slog.New(slog.DiscardHandler))
+	return catalog.NewRedisCached(next, f.client, redisTTL, slog.New(slog.NewTextHandler(f.logs, nil)))
 }
 
 func readMockBody(t *testing.T, name string) []byte {
@@ -163,6 +166,11 @@ func TestRedisCachedGetProduct(t *testing.T) {
 		if next.productCalls != 1 {
 			t.Fatalf("expected 1 catalog call, got %d", next.productCalls)
 		}
+		for _, msgid := range []string{"catalog.cache.read_failed", "catalog.cache.write_failed"} {
+			if !strings.Contains(f.logs.String(), "level=WARN msg=") || !strings.Contains(f.logs.String(), "msgid="+msgid) {
+				t.Fatalf("expected a warning with msgid %s, got %q", msgid, f.logs.String())
+			}
+		}
 	})
 
 	t.Run("invalid entry is replaced", func(t *testing.T) {
@@ -178,6 +186,9 @@ func TestRedisCachedGetProduct(t *testing.T) {
 		}
 		if stored, _ := f.server.Get(key); stored == "not json" {
 			t.Fatal("expected invalid entry to be replaced")
+		}
+		if !strings.Contains(f.logs.String(), "msgid=catalog.cache.invalid_entry") {
+			t.Fatalf("expected a warning about the invalid entry, got %q", f.logs.String())
 		}
 	})
 }

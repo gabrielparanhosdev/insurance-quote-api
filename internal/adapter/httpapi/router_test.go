@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/testsupport"
 )
 
@@ -159,4 +161,70 @@ func TestDocsPagePinsExternalAssets(t *testing.T) {
 			t.Errorf("expected sha384 integrity and crossorigin on %s", tag)
 		}
 	}
+}
+
+func TestRequestID(t *testing.T) {
+	generated := regexp.MustCompile(`^[A-Z2-7]{26}$`)
+
+	for _, tt := range []struct {
+		name     string
+		incoming string
+		want     string
+	}{
+		{name: "generated when missing"},
+		{name: "kept from the caller", incoming: "gateway-7f3a.1_b", want: "gateway-7f3a.1_b"},
+		{name: "kept at 64 characters", incoming: strings.Repeat("a", 64), want: strings.Repeat("a", 64)},
+		{name: "replaced when too long", incoming: strings.Repeat("a", 65)},
+		{name: "replaced when it could forge a log line", incoming: "abc\n{\"level\":\"ERROR\"}"},
+		{name: "replaced when it has spaces", incoming: "abc def"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/health", nil)
+			if tt.incoming != "" {
+				request.Header.Set("X-Request-ID", tt.incoming)
+			}
+
+			newTestRouter(t).ServeHTTP(recorder, request)
+
+			got := recorder.Header().Get("X-Request-ID")
+			if tt.want != "" && got != tt.want {
+				t.Fatalf("expected request id %q, got %q", tt.want, got)
+			}
+			if tt.want == "" && !generated.MatchString(got) {
+				t.Fatalf("expected a generated request id, got %q", got)
+			}
+		})
+	}
+
+	t.Run("is a new one for every request", func(t *testing.T) {
+		router := newTestRouter(t)
+		first, second := httptest.NewRecorder(), httptest.NewRecorder()
+		router.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/health", nil))
+		router.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+		if first.Header().Get("X-Request-ID") == second.Header().Get("X-Request-ID") {
+			t.Fatalf("expected different request ids, got %q twice", first.Header().Get("X-Request-ID"))
+		}
+	})
+
+	t.Run("goes on the log lines of the request", func(t *testing.T) {
+		var output bytes.Buffer
+		logger := observability.NewLogger(&output, "insurance-quote-api")
+		getter := &fakeGetter{err: errors.New("find quote 1: connection refused")}
+		router := NewRouter(&fakeCreator{}, getter, testDocs, logger)
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/quotes/1", nil)
+		request.Header.Set("X-Request-ID", "req-123")
+
+		router.ServeHTTP(recorder, request)
+
+		var line map[string]any
+		if err := json.Unmarshal(output.Bytes(), &line); err != nil {
+			t.Fatalf("decode log line %q: %v", output.String(), err)
+		}
+		if line["msgid"] != "quote.get_failed" || line["level"] != "error" || line["request_id"] != "req-123" {
+			t.Fatalf("expected the failure logged with request id req-123, got %v", line)
+		}
+	})
 }

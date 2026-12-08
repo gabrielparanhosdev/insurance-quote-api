@@ -10,6 +10,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/gabrielparanhosdev/insurance-quote-api/internal/domain"
+	"github.com/gabrielparanhosdev/insurance-quote-api/internal/observability"
 )
 
 const (
@@ -55,7 +56,7 @@ func (c *Consumer) Run(ctx context.Context) {
 		if subscribed {
 			backoff = c.minBackoff
 		}
-		c.logger.ErrorContext(ctx, "policy consumer disconnected", "error", err, "retry_in", backoff)
+		c.logger.ErrorContext(ctx, "policy consumer disconnected", observability.MsgID("policy.consumer.disconnected"), "error", err, "retry_in", backoff)
 
 		select {
 		case <-ctx.Done():
@@ -113,13 +114,13 @@ func (c *Consumer) handle(ctx context.Context, delivery amqp.Delivery) {
 
 	switch {
 	case err == nil:
-		c.logger.InfoContext(ctx, "policy attached", attrs...)
+		c.logger.InfoContext(ctx, "policy attached", append(attrs, observability.MsgID("policy.attached"))...)
 		_ = delivery.Ack(false)
 	case rejected(err):
-		c.logger.WarnContext(ctx, "policy.issued dead lettered", append(attrs, "error", err)...)
+		c.logger.WarnContext(ctx, "policy.issued dead lettered", append(attrs, observability.MsgID("policy.dead_lettered"), "error", err)...)
 		_ = delivery.Reject(false)
 	default:
-		c.logger.ErrorContext(ctx, "policy.issued requeued", append(attrs, "error", err)...)
+		c.logger.ErrorContext(ctx, "policy.issued requeued", append(attrs, observability.MsgID("policy.requeued"), "error", err)...)
 		_ = delivery.Reject(true)
 	}
 }
