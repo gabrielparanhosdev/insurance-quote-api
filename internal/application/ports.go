@@ -16,6 +16,10 @@ type QuoteRepository interface {
 	FindByID(ctx context.Context, id int64) (domain.Quote, error)
 }
 
+type PolicyAttacher interface {
+	AttachPolicy(ctx context.Context, quoteID, policyID int64) error
+}
+
 type EventPublisher interface {
 	PublishQuoteReceived(ctx context.Context, event domain.QuoteReceived) error
 }

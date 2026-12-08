@@ -90,3 +90,21 @@ func (f *fakeOutbox) RelayQuoteReceived(ctx context.Context, limit int, publish 
 	f.pending = f.pending[relayed:]
 	return relayed, nil
 }
+
+type attachment struct {
+	quoteID  int64
+	policyID int64
+}
+
+type fakePolicyAttacher struct {
+	attached []attachment
+	err      error
+}
+
+func (f *fakePolicyAttacher) AttachPolicy(_ context.Context, quoteID, policyID int64) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.attached = append(f.attached, attachment{quoteID: quoteID, policyID: policyID})
+	return nil
+}
