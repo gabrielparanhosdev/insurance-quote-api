@@ -7,13 +7,13 @@ import (
 )
 
 type customerDTO struct {
-	DocumentNumber string `json:"document_number" validate:"required"`
-	Name           string `json:"name" validate:"required"`
-	Type           string `json:"type" validate:"required"`
-	Gender         string `json:"gender" validate:"required"`
-	DateOfBirth    string `json:"date_of_birth" validate:"required,datetime=2006-01-02"`
-	Email          string `json:"email" validate:"required,email"`
-	PhoneNumber    int64  `json:"phone_number" validate:"required"`
+	DocumentNumber string `json:"document_number"`
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	Gender         string `json:"gender"`
+	DateOfBirth    string `json:"date_of_birth"`
+	Email          string `json:"email"`
+	PhoneNumber    int64  `json:"phone_number"`
 }
 
 type quoteRequest struct {
@@ -24,7 +24,7 @@ type quoteRequest struct {
 	TotalCoverageAmount       *float64           `json:"total_coverage_amount" validate:"required"`
 	Coverages                 map[string]float64 `json:"coverages" validate:"required"`
 	Assistances               []string           `json:"assistances" validate:"required"`
-	Customer                  customerDTO        `json:"customer" validate:"required"`
+	Customer                  *customerDTO       `json:"customer" validate:"required"`
 }
 
 type quoteResponse struct {
@@ -56,7 +56,7 @@ func (r quoteRequest) toDomain() domain.Quote {
 		TotalCoverageAmount:       domain.MoneyFromFloat(*r.TotalCoverageAmount),
 		Coverages:                 coverages,
 		Assistances:               r.Assistances,
-		Customer:                  domain.Customer(r.Customer),
+		Customer:                  domain.Customer(*r.Customer),
 	}
 }
 

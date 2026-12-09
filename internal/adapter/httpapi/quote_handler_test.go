@@ -86,10 +86,6 @@ func payloadWithout(t *testing.T, fields ...string) []byte {
 	t.Helper()
 	payload := decodePayload(t)
 	for _, field := range fields {
-		if nested, ok := strings.CutPrefix(field, "customer."); ok {
-			delete(payload["customer"].(map[string]any), nested)
-			continue
-		}
 		delete(payload, field)
 	}
 	return encodePayload(t, payload)
@@ -98,10 +94,6 @@ func payloadWithout(t *testing.T, fields ...string) []byte {
 func payloadWith(t *testing.T, field string, value any) []byte {
 	t.Helper()
 	payload := decodePayload(t)
-	if nested, ok := strings.CutPrefix(field, "customer."); ok {
-		payload["customer"].(map[string]any)[nested] = value
-		return encodePayload(t, payload)
-	}
 	payload[field] = value
 	return encodePayload(t, payload)
 }
@@ -174,7 +166,7 @@ func TestCreateQuoteHandler(t *testing.T) {
 
 	t.Run("missing required fields", func(t *testing.T) {
 		creator := &fakeCreator{}
-		body := payloadWithout(t, "offer_id", "total_monthly_premium_amount", "customer.email")
+		body := payloadWithout(t, "offer_id", "total_monthly_premium_amount", "customer")
 
 		recorder := postQuote(t, creator, body)
 
@@ -185,7 +177,7 @@ func TestCreateQuoteHandler(t *testing.T) {
 		want := []violationDTO{
 			{Field: "offer_id", Message: msgRequired},
 			{Field: "total_monthly_premium_amount", Message: msgRequired},
-			{Field: "customer.email", Message: msgRequired},
+			{Field: "customer", Message: msgRequired},
 		}
 		if !slices.Equal(problem.Violations, want) {
 			t.Fatalf("expected %v, got %v", want, problem.Violations)
@@ -195,32 +187,45 @@ func TestCreateQuoteHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid customer formats", func(t *testing.T) {
+	t.Run("customer fields are free", func(t *testing.T) {
 		for _, tt := range []struct {
-			field, value, message string
+			name     string
+			customer map[string]any
+			want     domain.Customer
 		}{
-			{field: "customer.email", value: "john.wick", message: msgInvalidEmail},
-			{field: "customer.email", value: "john@", message: msgInvalidEmail},
-			{field: "customer.date_of_birth", value: "02/05/1973", message: msgInvalidDate},
-			{field: "customer.date_of_birth", value: "1973-13-02", message: msgInvalidDate},
-			{field: "customer.date_of_birth", value: "1973-5-2", message: msgInvalidDate},
+			{name: "empty", customer: map[string]any{}, want: domain.Customer{}},
+			{
+				name:     "unformatted and unknown",
+				customer: map[string]any{"email": "john.wick", "date_of_birth": "02/05/1973", "nickname": "Baba Yaga"},
+				want:     domain.Customer{Email: "john.wick", DateOfBirth: "02/05/1973"},
+			},
 		} {
-			t.Run(tt.value, func(t *testing.T) {
+			t.Run(tt.name, func(t *testing.T) {
 				creator := &fakeCreator{}
 
-				recorder := postQuote(t, creator, payloadWith(t, tt.field, tt.value))
+				recorder := postQuote(t, creator, payloadWith(t, "customer", tt.customer))
 
-				if recorder.Code != http.StatusBadRequest {
-					t.Fatalf("expected 400, got %d: %s", recorder.Code, recorder.Body)
+				if recorder.Code != http.StatusCreated {
+					t.Fatalf("expected 201, got %d: %s", recorder.Code, recorder.Body)
 				}
-				want := []violationDTO{{Field: tt.field, Message: tt.message}}
-				if got := decodeProblem(t, recorder).Violations; !slices.Equal(got, want) {
-					t.Fatalf("expected %v, got %v", want, got)
-				}
-				if len(creator.received) != 0 {
-					t.Fatalf("expected use case not called, got %v", creator.received)
+				if len(creator.received) != 1 || creator.received[0].Customer != tt.want {
+					t.Fatalf("expected use case to receive %+v, got %v", tt.want, creator.received)
 				}
 			})
+		}
+	})
+
+	t.Run("customer must be an object", func(t *testing.T) {
+		creator := &fakeCreator{}
+
+		recorder := postQuote(t, creator, payloadWith(t, "customer", nil))
+
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", recorder.Code, recorder.Body)
+		}
+		want := []violationDTO{{Field: "customer", Message: msgRequired}}
+		if got := decodeProblem(t, recorder).Violations; !slices.Equal(got, want) {
+			t.Fatalf("expected %v, got %v", want, got)
 		}
 	})
 
