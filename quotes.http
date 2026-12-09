@@ -1,0 +1,159 @@
+@baseUrl = http://localhost:8080
+@rabbitmqUrl = http://localhost:15672
+@quoteId = 1
+@policyId = 756969
+
+### Liveness
+GET {{baseUrl}}/health
+
+### Readiness
+GET {{baseUrl}}/ready
+
+### Create the quote from the challenge
+POST {{baseUrl}}/quotes
+Content-Type: application/json
+
+< ./cmd/api/testdata/quote_request.json
+
+### Get the quote
+GET {{baseUrl}}/quotes/{{quoteId}}
+
+### Read the quote.received messages without removing them
+POST {{rabbitmqUrl}}/api/queues/%2F/quote.received/get
+Authorization: Basic quotes quotes
+Content-Type: application/json
+
+{"count": 5, "ackmode": "reject_requeue_true", "encoding": "auto"}
+
+### Issue a policy for the quote
+POST {{rabbitmqUrl}}/api/exchanges/%2F/insurance.events/publish
+Authorization: Basic quotes quotes
+Content-Type: application/json
+
+{
+  "routing_key": "policy.issued",
+  "properties": {"content_type": "application/json"},
+  "payload": "{\"policy_id\": {{policyId}}, \"quote_id\": {{quoteId}}, \"issued_at\": \"2026-12-08T10:00:00Z\"}",
+  "payload_encoding": "string"
+}
+
+### Get the quote with its policy
+GET {{baseUrl}}/quotes/{{quoteId}}
+
+### Issue a policy for a quote that does not exist
+POST {{rabbitmqUrl}}/api/exchanges/%2F/insurance.events/publish
+Authorization: Basic quotes quotes
+Content-Type: application/json
+
+{
+  "routing_key": "policy.issued",
+  "properties": {"content_type": "application/json"},
+  "payload": "{\"policy_id\": 1, \"quote_id\": 999999999, \"issued_at\": \"2026-12-08T10:00:00Z\"}",
+  "payload_encoding": "string"
+}
+
+### Read the dead letter queue without removing the messages
+POST {{rabbitmqUrl}}/api/queues/%2F/policy.issued.dlq/get
+Authorization: Basic quotes quotes
+Content-Type: application/json
+
+{"count": 5, "ackmode": "reject_requeue_true", "encoding": "auto"}
+
+### Premium below the offer minimum
+POST {{baseUrl}}/quotes
+Content-Type: application/json
+
+{
+  "product_id": "1b2da7cc-b367-4196-8a78-9cfeec21f587",
+  "offer_id": "adc56d77-348c-4bf0-908f-22d402ee715c",
+  "category": "HOME",
+  "total_monthly_premium_amount": 49.99,
+  "total_coverage_amount": 825000.00,
+  "coverages": {
+    "Incêndio": 250000.00,
+    "Desastres naturais": 500000.00,
+    "Responsabiliadade civil": 75000.00
+  },
+  "assistances": ["Encanador", "Eletricista", "Chaveiro 24h"],
+  "customer": {
+    "document_number": "36205578900",
+    "name": "John Wick",
+    "type": "NATURAL",
+    "gender": "MALE",
+    "date_of_birth": "1973-05-02",
+    "email": "johnwick@gmail.com",
+    "phone_number": 11950503030
+  }
+}
+
+### Inactive offer, coverage above the maximum and wrong total
+POST {{baseUrl}}/quotes
+Content-Type: application/json
+
+{
+  "product_id": "1b2da7cc-b367-4196-8a78-9cfeec21f587",
+  "offer_id": "bdc56d77-348c-4bf0-908f-22d402ee715c",
+  "category": "HOME",
+  "total_monthly_premium_amount": 75.25,
+  "total_coverage_amount": 825000.00,
+  "coverages": {
+    "Incêndio": 900000.00,
+    "Desastres naturais": 500000.00,
+    "Responsabiliadade civil": 75000.00
+  },
+  "assistances": ["Encanador", "Eletricista", "Chaveiro 24h"],
+  "customer": {
+    "document_number": "36205578900",
+    "name": "John Wick",
+    "type": "NATURAL",
+    "gender": "MALE",
+    "date_of_birth": "1973-05-02",
+    "email": "johnwick@gmail.com",
+    "phone_number": 11950503030
+  }
+}
+
+### Product that does not exist in the catalog
+POST {{baseUrl}}/quotes
+Content-Type: application/json
+
+{
+  "product_id": "00000000-0000-0000-0000-000000000000",
+  "offer_id": "adc56d77-348c-4bf0-908f-22d402ee715c",
+  "category": "HOME",
+  "total_monthly_premium_amount": 75.25,
+  "total_coverage_amount": 825000.00,
+  "coverages": {
+    "Incêndio": 250000.00,
+    "Desastres naturais": 500000.00,
+    "Responsabiliadade civil": 75000.00
+  },
+  "assistances": ["Encanador", "Eletricista", "Chaveiro 24h"],
+  "customer": {
+    "document_number": "36205578900",
+    "name": "John Wick",
+    "type": "NATURAL",
+    "gender": "MALE",
+    "date_of_birth": "1973-05-02",
+    "email": "johnwick@gmail.com",
+    "phone_number": 11950503030
+  }
+}
+
+### Missing required fields
+POST {{baseUrl}}/quotes
+Content-Type: application/json
+
+{}
+
+### Body that is not JSON
+POST {{baseUrl}}/quotes
+Content-Type: text/plain
+
+hello
+
+### Quote that does not exist
+GET {{baseUrl}}/quotes/999999999
+
+### Prometheus metrics
+GET {{baseUrl}}/metrics
