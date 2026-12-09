@@ -429,6 +429,7 @@ PostgreSQL queries have no span of their own: the only pgx instrumentation is a 
 - The challenge does not define the catalog's routes, so the mock serves `GET /products/{id}` and `GET /offers/{id}`.
 - An offer belongs to a product when `offer.product_id` matches the request and the product lists the offer.
 - Amounts are compared in cents, and coverage and assistance names are compared exactly as the catalog spells them.
+- The customer fields are free, as the challenge says. The `customer` object must be sent, but none of its fields is required and the email and the date of birth are not format-checked. The quote keeps the seven fields of the challenge: a missing one comes back empty and an unknown one is ignored, like anywhere else in the body.
 - A product or offer that does not exist is the client's mistake, so it is a `422`, not a `500`.
 - `policy_id` and `quote_id` in `policy.issued` are positive integers, and `issued_at` is an RFC 3339 timestamp.
 - `issued_at` is required and logged, but not stored: the quote in the challenge has no field for it.

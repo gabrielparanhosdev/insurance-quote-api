@@ -189,7 +189,9 @@ components:
             enum: [up, down]
     Customer:
       type: object
-      required: [document_number, name, type, gender, date_of_birth, email, phone_number]
+      description: >-
+        Free-form, as the challenge requires: no field is required and no format is checked.
+        Missing fields are returned empty and unknown fields are ignored
       properties:
         document_number:
           type: string
@@ -205,11 +207,9 @@ components:
           example: MALE
         date_of_birth:
           type: string
-          format: date
           example: "1973-05-02"
         email:
           type: string
-          format: email
           example: johnwick@gmail.com
         phone_number:
           type: integer
@@ -357,7 +357,7 @@ components:
             violations:
               - field: offer_id
                 message: is required
-              - field: customer.email
+              - field: customer
                 message: is required
     NotFound:
       description: Quote not found
