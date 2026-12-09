@@ -305,7 +305,7 @@ The API was reviewed against the OWASP API Security Top 10:
 
 - Server timeouts for headers, reads, writes and idle connections, and a 1 MiB limit on the request body.
 - `Cache-Control: no-store`, `Content-Security-Policy: frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` on every response.
-- `415` for a body that is not JSON, and format checks for the e-mail and the date of birth.
+- `415` for a body that is not JSON.
 - The Swagger UI loads its assets with Subresource Integrity hashes.
 - Secrets only come from the environment, and every Compose port is bound to `127.0.0.1`.
 - The image is distroless, with no shell or package manager, and runs as a non-root user.
