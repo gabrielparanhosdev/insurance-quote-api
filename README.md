@@ -1,25 +1,25 @@
 # Insurance Quote API
 
-A REST API in Go that receives insurance quotes, validates them against a product catalog, stores them and tells the policy service about them through RabbitMQ. When the policy service issues a policy, the API receives a `policy.issued` message and attaches the policy id to the quote.
+API REST em Go que recebe cotações de seguro, valida cada uma contra um catálogo de produtos, grava no banco e avisa o serviço de apólices pelo RabbitMQ. Quando o serviço de apólices emite a apólice, a API recebe uma mensagem `policy.issued` e associa o id da apólice à cotação.
 
 ```
-client ──HTTP──▶ API ──HTTP──▶ Catalog (WireMock, cached in memory and Redis)
-                  │
-                  ├──SQL──▶ PostgreSQL (quotes + outbox)
-                  │
-                  ├──publishes quote.received──▶ RabbitMQ ──▶ policy service
-                  └◀──consumes policy.issued──── RabbitMQ ◀──┘
+cliente ──HTTP──▶ API ──HTTP──▶ Catálogo (WireMock, cache em memória e Redis)
+                   │
+                   ├──SQL──▶ PostgreSQL (quotes + outbox)
+                   │
+                   ├──publica quote.received──▶ RabbitMQ ──▶ serviço de apólices
+                   └◀──consome policy.issued─── RabbitMQ ◀──┘
 ```
 
-## Running
+## Como executar
 
-You need Docker with Compose v2. Go 1.26 is only needed to run the tests.
+É preciso ter Docker com Compose v2. O Go 1.26 só é necessário para rodar os testes.
 
 ```sh
 docker compose up -d --build
 ```
 
-Compose builds the API, starts PostgreSQL, RabbitMQ, Redis, the catalog mock and Jaeger, runs the database migrations and starts the API once its dependencies are healthy. The API is ready when `/ready` answers 200:
+O Compose faz o build da API, sobe PostgreSQL, RabbitMQ, Redis, o mock do catálogo e o Jaeger, roda as migrations do banco e inicia a API quando as dependências estão saudáveis. A API está pronta quando `/ready` responde 200:
 
 ```sh
 curl localhost:8080/ready
@@ -29,39 +29,39 @@ curl localhost:8080/ready
 {"status":"ready","checks":{"consumer":"up","database":"up"}}
 ```
 
-Compose works without a `.env` file, using the defaults below. To change the API port or the local credentials, copy [`.env.example`](.env.example) to `.env` and edit it. Compose reads `.env` on its own, and Git ignores it:
+O Compose funciona sem arquivo `.env`, com os valores padrão abaixo. Para mudar a porta da API ou as credenciais locais, copie [`.env.example`](.env.example) para `.env` e edite. O Compose lê o `.env` sozinho, e o Git o ignora:
 
 ```sh
 cp .env.example .env
 ```
 
-If port 8080 is taken on your machine, set `API_PORT=8090` in `.env`, or pass it for a single run:
+Se a porta 8080 já estiver em uso na sua máquina, defina `API_PORT=8090` no `.env` ou passe a variável só para uma execução:
 
 ```sh
 API_PORT=8090 docker compose up -d --build
 ```
 
-Every port is bound to `127.0.0.1` only. The credentials below are the defaults.
+Todas as portas escutam apenas em `127.0.0.1`. As credenciais abaixo são as padrão.
 
-| Service | Address | Credentials |
+| Serviço | Endereço | Credenciais |
 | --- | --- | --- |
 | API | http://localhost:8080 | |
 | Swagger UI | http://localhost:8080/docs/ | |
-| Catalog mock | http://localhost:8081 | |
+| Mock do catálogo | http://localhost:8081 | |
 | RabbitMQ management | http://localhost:15672 | `quotes` / `quotes` |
 | Jaeger UI | http://localhost:16686 | |
-| PostgreSQL | localhost:5432, database `quotes` | `quotes` / `quotes` |
+| PostgreSQL | localhost:5432, banco `quotes` | `quotes` / `quotes` |
 | Redis | localhost:6379 | |
 
-To stop everything, run `docker compose down`. Add `-v` to also delete the database and the broker data.
+Para parar tudo, rode `docker compose down`. Acrescente `-v` para apagar também os dados do banco e do broker.
 
-## Using the API
+## Usando a API
 
-Every request below, plus the RabbitMQ ones to issue a policy and read the queues, is in [`quotes.http`](quotes.http). It runs in the IntelliJ IDEA and GoLand HTTP Client, and in VS Code with the REST Client extension. Change `@quoteId` at the top to the id of the quote you created.
+Todas as requisições abaixo, além das do RabbitMQ para emitir uma apólice e ler as filas, estão em [`quotes.http`](quotes.http). O arquivo roda no HTTP Client do IntelliJ IDEA e do GoLand, e no VS Code com a extensão REST Client. Troque `@quoteId` no topo pelo id da cotação que você criou.
 
-### Create a quote
+### Criar uma cotação
 
-The example request from the challenge is in [`cmd/api/testdata/quote_request.json`](cmd/api/testdata/quote_request.json):
+A requisição de exemplo do desafio está em [`cmd/api/testdata/quote_request.json`](cmd/api/testdata/quote_request.json):
 
 ```sh
 curl -i localhost:8080/quotes \
@@ -74,9 +74,9 @@ HTTP/1.1 201 Created
 Location: /quotes/1
 ```
 
-The response body is the stored quote, with its numeric `id` and `insurance_policy_id` still `null`.
+O corpo da resposta é a cotação gravada, com o `id` numérico e `insurance_policy_id` ainda `null`.
 
-A quote that breaks the catalog rules gets `422` with every problem at once, in the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem format:
+Uma cotação que viola as regras do catálogo recebe `422` com todos os problemas de uma vez, no formato de problema da [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457):
 
 ```json
 {
@@ -90,46 +90,46 @@ A quote that breaks the catalog rules gets `422` with every problem at once, in 
 }
 ```
 
-Malformed JSON and missing fields get `400`, and a body that is not JSON gets `415`.
+JSON malformado e campos obrigatórios ausentes recebem `400`, e um corpo que não é JSON recebe `415`.
 
-### Get a quote
+### Consultar uma cotação
 
 ```sh
 curl localhost:8080/quotes/1
 ```
 
-Returns `200` with the quote, or `404` when the id does not exist.
+Retorna `200` com a cotação, ou `404` quando o id não existe.
 
-### Catalog scenarios
+### Cenários do catálogo
 
-The catalog mock serves the product and offer from the challenge, plus a few that break one rule each:
+O mock do catálogo serve o produto e a oferta do desafio, e mais alguns que violam uma regra cada:
 
-| Product | Offer | Result |
+| Produto | Oferta | Resultado |
 | --- | --- | --- |
-| `1b2da7cc-b367-4196-8a78-9cfeec21f587` | `adc56d77-348c-4bf0-908f-22d402ee715c` | Valid, the example from the challenge |
-| `1b2da7cc-b367-4196-8a78-9cfeec21f587` | `bdc56d77-348c-4bf0-908f-22d402ee715c` | `422`, inactive offer |
-| `2f3e8a1b-6c4d-4e5f-9a7b-1c2d3e4f5a6b` | `edc56d77-348c-4bf0-908f-22d402ee715c` | `422`, inactive product |
-| `1b2da7cc-b367-4196-8a78-9cfeec21f587` | `cdc56d77-348c-4bf0-908f-22d402ee715c` | `422`, the product lists the offer but the catalog does not have it |
-| any other id | | `422`, product or offer not found |
+| `1b2da7cc-b367-4196-8a78-9cfeec21f587` | `adc56d77-348c-4bf0-908f-22d402ee715c` | Válida, o exemplo do desafio |
+| `1b2da7cc-b367-4196-8a78-9cfeec21f587` | `bdc56d77-348c-4bf0-908f-22d402ee715c` | `422`, oferta inativa |
+| `2f3e8a1b-6c4d-4e5f-9a7b-1c2d3e4f5a6b` | `edc56d77-348c-4bf0-908f-22d402ee715c` | `422`, produto inativo |
+| `1b2da7cc-b367-4196-8a78-9cfeec21f587` | `cdc56d77-348c-4bf0-908f-22d402ee715c` | `422`, o produto lista a oferta mas o catálogo não a tem |
+| qualquer outro id | | `422`, produto ou oferta não encontrado |
 
-## Simulating the policy service
+## Simulando o serviço de apólices
 
-After a quote is created, a `quote.received` message lands in the `quote.received` queue. The policy service is not part of this project, so you play its role in the RabbitMQ UI.
+Depois que uma cotação é criada, uma mensagem `quote.received` chega na fila `quote.received`. O serviço de apólices não faz parte deste projeto, então você faz o papel dele pela interface do RabbitMQ.
 
-1. Open http://localhost:15672 and sign in with `quotes` / `quotes`.
-2. Under **Queues and Streams**, open `quote.received` and use **Get messages** to see the quote that was sent.
-3. Under **Exchanges**, open `insurance.events` and, in **Publish message**, fill in:
+1. Abra http://localhost:15672 e entre com `quotes` / `quotes`.
+2. Em **Queues and Streams**, abra `quote.received` e use **Get messages** para ver a cotação enviada.
+3. Em **Exchanges**, abra `insurance.events` e, em **Publish message**, preencha:
    - **Routing key**: `policy.issued`
    - **Properties**: `content_type` = `application/json`
-   - **Payload**, with the `quote_id` of the quote you created:
+   - **Payload**, com o `quote_id` da cotação que você criou:
 
      ```json
      {"policy_id": 756969, "quote_id": 1, "issued_at": "2026-12-08T10:00:00Z"}
      ```
 
-4. Get the quote again. It now has `"insurance_policy_id": 756969`.
+4. Consulte a cotação de novo. Agora ela tem `"insurance_policy_id": 756969`.
 
-The same message can be published from the terminal through the management API:
+A mesma mensagem pode ser publicada pelo terminal, pela API de management:
 
 ```sh
 curl -u quotes:quotes localhost:15672/api/exchanges/%2F/insurance.events/publish \
@@ -137,163 +137,163 @@ curl -u quotes:quotes localhost:15672/api/exchanges/%2F/insurance.events/publish
   -d '{"routing_key":"policy.issued","properties":{"content_type":"application/json"},"payload":"{\"policy_id\":756969,\"quote_id\":1,\"issued_at\":\"2026-12-08T10:00:00Z\"}","payload_encoding":"string"}'
 ```
 
-A message that cannot be applied goes to the `policy.issued.dlq` queue instead of blocking the consumer: invalid JSON, a missing field, a quote that does not exist, or a quote that already has a different policy. Publishing the same policy twice changes nothing.
+Uma mensagem que não pode ser aplicada vai para a fila `policy.issued.dlq` em vez de travar o consumer: JSON inválido, campo ausente, cotação que não existe ou cotação que já tem outra apólice. Publicar a mesma apólice duas vezes não muda nada.
 
-## Running the tests
+## Rodando os testes
 
 ```sh
 go test ./...
 ```
 
-The integration and end to end tests start real PostgreSQL, RabbitMQ, Redis and WireMock containers with [Testcontainers](https://golang.testcontainers.org/), so Docker must be running. To run only the unit tests:
+Os testes de integração e end to end sobem containers reais de PostgreSQL, RabbitMQ, Redis e WireMock com [Testcontainers](https://golang.testcontainers.org/), então o Docker precisa estar rodando. Para rodar só os testes de unidade:
 
 ```sh
 go test -short ./...
 ```
 
-To see the coverage:
+Para ver a cobertura:
 
 ```sh
 go test ./... -coverprofile=cover.out
 go tool cover -func=cover.out
 ```
 
-## Architecture
+## Arquitetura
 
-The code follows Clean Architecture, also known as Ports and Adapters. Dependencies only point inward: the domain knows nothing about the application, and the application knows nothing about HTTP, PostgreSQL or RabbitMQ.
+O código segue Clean Architecture, também conhecida como Ports and Adapters. As dependências só apontam para dentro: o domínio não conhece a aplicação, e a aplicação não conhece HTTP, PostgreSQL nem RabbitMQ.
 
 ```
-cmd/api/              composition root: reads the config and wires everything
+cmd/api/              composition root: lê a configuração e monta tudo
 internal/
-  domain/             Quote, Money and the catalog rules, with no external dependency
-  application/        use cases (CreateQuote, GetQuote, AttachPolicy, OutboxRelay) and the ports they need
+  domain/             Quote, Money e as regras do catálogo, sem dependência externa
+  application/        casos de uso (CreateQuote, GetQuote, AttachPolicy, OutboxRelay) e as portas que eles usam
   adapter/
-    httpapi/          handlers, DTOs, middlewares and the OpenAPI docs
-    catalog/          catalog HTTP client and its two cache layers
-    postgres/         quote repository and outbox
-    rabbitmq/         publisher, consumer and topology
-  config/             environment variables, validated at startup
-  observability/      logger, metrics and tracing setup
-  testsupport/        helpers shared by the tests
-migrations/           SQL migrations, run by golang-migrate
-mocks/catalog/        WireMock mappings for the catalog
-api/                  OpenAPI contract and Swagger UI
+    httpapi/          handlers, DTOs, middlewares e a documentação OpenAPI
+    catalog/          cliente HTTP do catálogo e suas duas camadas de cache
+    postgres/         repositório de cotações e outbox
+    rabbitmq/         publisher, consumer e topologia
+  config/             variáveis de ambiente, validadas na inicialização
+  observability/      logger, métricas e configuração de tracing
+  testsupport/        helpers compartilhados pelos testes
+migrations/           migrations SQL, rodadas pelo golang-migrate
+mocks/catalog/        mappings do WireMock para o catálogo
+api/                  contrato OpenAPI e Swagger UI
 ```
 
-The ports live in [`internal/application/ports.go`](internal/application/ports.go), next to the code that uses them, as is idiomatic in Go: `Catalog`, `QuoteRepository`, `Outbox`, `EventPublisher` and `PolicyAttacher`. Swapping PostgreSQL or RabbitMQ means writing a new adapter. The use cases do not change, and they are tested with in-memory fakes.
+As portas ficam em [`internal/application/ports.go`](internal/application/ports.go), junto do código que as usa, como é idiomático em Go: `Catalog`, `QuoteRepository`, `Outbox`, `EventPublisher` e `PolicyAttacher`. Trocar o PostgreSQL ou o RabbitMQ significa escrever um novo adapter. Os casos de uso não mudam, e são testados com fakes em memória.
 
-### Creating a quote
+### Criando uma cotação
 
-1. The handler decodes the JSON and checks the required fields. Problems here are a `400`.
-2. `CreateQuote` fetches the product and the offer through the `Catalog` port.
-3. `domain.ValidateQuote` runs every rule and collects every violation. Any violation is a `422`.
-4. The repository stores the quote and its `quote.received` event in a single SQL statement.
-5. The API answers `201` with the quote.
-6. In the background, the outbox relay publishes the event to RabbitMQ.
+1. O handler decodifica o JSON e confere os campos obrigatórios. Problemas aqui são `400`.
+2. `CreateQuote` busca o produto e a oferta pela porta `Catalog`.
+3. `domain.ValidateQuote` roda todas as regras e junta todas as violações. Qualquer violação é `422`.
+4. O repositório grava a cotação e o evento `quote.received` dela num único comando SQL.
+5. A API responde `201` com a cotação.
+6. Em segundo plano, o relay do outbox publica o evento no RabbitMQ.
 
-### Attaching a policy
+### Associando uma apólice
 
-1. The consumer receives `policy.issued` and decodes it.
-2. `AttachPolicy` stores the policy id on the quote with a single atomic `UPDATE`.
-3. Only then is the message acknowledged.
+1. O consumer recebe `policy.issued` e decodifica a mensagem.
+2. `AttachPolicy` grava o id da apólice na cotação com um único `UPDATE` atômico.
+3. Só então a mensagem recebe o ack.
 
-## Design decisions
+## Decisões de design
 
-### Standard library HTTP
+### HTTP da biblioteca padrão
 
-The router is the `net/http` `ServeMux`, which understands methods and path parameters since Go 1.22 (`GET /quotes/{id}`). The API has a handful of routes, and a framework would only add a dependency that stays inside the HTTP adapter anyway.
+O roteador é o `ServeMux` do `net/http`, que entende métodos e parâmetros de caminho desde o Go 1.22 (`GET /quotes/{id}`). A API tem poucas rotas, e um framework só acrescentaria uma dependência que, de qualquer forma, ficaria dentro do adapter HTTP.
 
-### Money in cents
+### Dinheiro em centavos
 
-`domain.Money` is an `int64` number of cents. JSON amounts arrive as floats and are rounded to the nearest cent once, at the edge. Floats cannot be summed exactly (`0.1 + 0.2 != 0.3`), and one of the rules compares the sum of the coverages with the declared total.
+`domain.Money` é um `int64` em centavos. Os valores chegam no JSON como float e são arredondados para o centavo mais próximo uma única vez, na borda. Floats não somam de forma exata (`0.1 + 0.2 != 0.3`), e uma das regras compara a soma das coberturas com o total informado.
 
-### Rules as specifications
+### Regras como specifications
 
-Each catalog rule is a type that implements `domain.QuoteRule`, and [`DefaultQuoteRules()`](internal/domain/rules.go) lists them:
+Cada regra do catálogo é um tipo que implementa `domain.QuoteRule`, e [`DefaultQuoteRules()`](internal/domain/rules.go) lista todas:
 
-| Rule | Checks |
+| Regra | Verifica |
 | --- | --- |
-| `ActiveCatalogRule` | the product and the offer are active |
-| `OfferBelongsToProductRule` | the offer points to the product and the product lists the offer |
-| `CoverageAmountRule` | there is at least one coverage and every amount is positive |
-| `CoveragesRule` | every coverage is offered and does not exceed its maximum |
-| `AssistancesRule` | every assistance is offered |
-| `PremiumRangeRule` | the monthly premium is between the offer's minimum and maximum |
-| `CoverageTotalRule` | the sum of the coverages equals `total_coverage_amount` |
+| `ActiveCatalogRule` | o produto e a oferta estão ativos |
+| `OfferBelongsToProductRule` | a oferta aponta para o produto e o produto lista a oferta |
+| `CoverageAmountRule` | existe pelo menos uma cobertura e todo valor é positivo |
+| `CoveragesRule` | toda cobertura é oferecida e não passa do máximo |
+| `AssistancesRule` | toda assistência é oferecida |
+| `PremiumRangeRule` | o prêmio mensal está entre o mínimo e o máximo da oferta |
+| `CoverageTotalRule` | a soma das coberturas é igual a `total_coverage_amount` |
 
-A new rule is a new type added to the list, without touching the others. All rules run every time, so the client gets every problem in one `422` and can fix them in a single attempt. Each violation carries the field, the message and the rejected value.
+Uma regra nova é um tipo novo adicionado à lista, sem mexer nas outras. Todas as regras rodam sempre, então o cliente recebe todos os problemas num único `422` e corrige tudo numa só tentativa. Cada violação traz o campo, a mensagem e o valor rejeitado.
 
-### Errors in RFC 9457
+### Erros na RFC 9457
 
-Every error is `application/problem+json`. A `500` only says which operation failed, like `unexpected error while creating the quote`. The real cause goes only to the log, so nothing internal leaks to the client.
+Todo erro é `application/problem+json`. Um `500` só diz qual operação falhou, como `unexpected error while creating the quote`. A causa real vai apenas para o log, então nada interno vaza para o cliente.
 
-### Catalog cache in two layers
+### Cache do catálogo em duas camadas
 
-Each layer is a decorator that implements the same `Catalog` port, stacked in `main.go`:
+Cada camada é um decorator que implementa a mesma porta `Catalog`, empilhado no `main.go`:
 
-1. **In memory, 30 seconds**, per instance. Concurrent lookups of the same id share one call with `singleflight`.
-2. **Redis, 5 minutes**, shared by every instance, so a fleet of pods calls the catalog once instead of once per pod.
-3. **The catalog itself**, over HTTP with a 2 second timeout.
+1. **Em memória, 30 segundos**, por instância. Buscas simultâneas do mesmo id compartilham uma única chamada com `singleflight`.
+2. **Redis, 5 minutos**, compartilhado por todas as instâncias, então uma frota de pods chama o catálogo uma vez, e não uma vez por pod.
+3. **O próprio catálogo**, por HTTP com timeout de 2 segundos.
 
-Only successful answers are cached, so a "not found" is always checked again. If Redis is down or returns a corrupt entry, the API logs a warning and asks the catalog. The cache is an optimization, never a reason to fail a quote. Redis stores the catalog's own JSON under a versioned key (`catalog:v2:product:{id}`), so two deploys with different domain structs can share it.
+Só respostas de sucesso entram no cache, então um "não encontrado" é sempre consultado de novo. Se o Redis estiver fora ou devolver uma entrada corrompida, a API loga um aviso e consulta o catálogo. O cache é uma otimização, nunca um motivo para falhar uma cotação. O Redis guarda o JSON do próprio catálogo sob uma chave versionada (`catalog:v2:product:{id}`), então dois deploys com structs de domínio diferentes podem compartilhá-lo.
 
-### PostgreSQL schema
+### Schema do PostgreSQL
 
-The `quotes` table uses `BIGINT GENERATED ALWAYS AS IDENTITY` for the numeric id, `BIGINT` cents for the amounts, `JSONB` for the coverages and the customer, and `TEXT[]` for the assistances. Migrations run in their own container before the API starts, like a Kubernetes job before a deploy, so the API never changes the schema.
+A tabela `quotes` usa `BIGINT GENERATED ALWAYS AS IDENTITY` para o id numérico, `BIGINT` em centavos para os valores, `JSONB` para as coberturas e o cliente, e `TEXT[]` para as assistências. As migrations rodam num container próprio antes de a API subir, como um job do Kubernetes antes de um deploy, então a API nunca altera o schema.
 
 ### Transactional outbox
 
-Saving the quote and publishing to RabbitMQ cannot be one transaction. If the publish ran in the request, a broker outage would leave a stored quote with no event, or answer `500` for a quote that was saved.
+Gravar a cotação e publicar no RabbitMQ não podem ser uma única transação. Se a publicação acontecesse durante a requisição, uma queda do broker deixaria uma cotação gravada sem evento, ou responderia `500` para uma cotação que foi salva.
 
-Instead, the quote and a `quote.received` row in the `outbox` table are inserted by one SQL statement with two CTEs, so either both exist or neither does. The event id comes from PostgreSQL's native `uuidv7()`, which is ordered by time.
+Em vez disso, a cotação e uma linha `quote.received` na tabela `outbox` são inseridas por um único comando SQL com duas CTEs, então ou as duas existem ou nenhuma existe. O id do evento vem do `uuidv7()` nativo do PostgreSQL, que é ordenado por tempo.
 
-A relay runs inside the API. Every second, it takes up to 100 events with `FOR UPDATE SKIP LOCKED`, publishes them one by one, waits for the broker's confirmation and deletes each one. On the first error it stops and tries again on the next tick. Several instances can run the relay without taking the same event, and a quote is created even with the broker down: the event waits in the database.
+Um relay roda dentro da API. A cada segundo, ele pega até 100 eventos com `FOR UPDATE SKIP LOCKED`, publica um por um, espera a confirmação do broker e apaga cada um. No primeiro erro ele para e tenta de novo no ciclo seguinte. Várias instâncias podem rodar o relay sem pegar o mesmo evento, e uma cotação é criada mesmo com o broker fora: o evento espera no banco.
 
-### Publishing quote.received
+### Publicando quote.received
 
-The event goes to the topic exchange `insurance.events` with the routing key `quote.received`, and lands in the quorum queue of the same name.
+O evento vai para o exchange topic `insurance.events` com a routing key `quote.received`, e cai na quorum queue de mesmo nome.
 
-| Property | Value |
+| Propriedade | Valor |
 | --- | --- |
 | `content_type` | `application/json` |
-| `delivery_mode` | `2` (persistent) |
-| `message_id` | the outbox event id, the same on every retry |
+| `delivery_mode` | `2` (persistente) |
+| `message_id` | o id do evento no outbox, o mesmo em toda nova tentativa |
 | `type` | `quote.received` |
-| `timestamp` | when the event was written to the outbox, together with the quote |
-| `traceparent` header | the W3C trace context of the request that created the quote |
+| `timestamp` | quando o evento foi escrito no outbox, junto com a cotação |
+| header `traceparent` | o trace context W3C da requisição que criou a cotação |
 
-The body is the quote, in the same format as `GET /quotes/{id}`. See [`quote_received.json`](internal/adapter/rabbitmq/testdata/quote_received.json).
+O corpo é a cotação, no mesmo formato do `GET /quotes/{id}`. Veja [`quote_received.json`](internal/adapter/rabbitmq/testdata/quote_received.json).
 
-The channel runs in confirm mode, so a message only counts as sent once the broker confirms it. Delivery is at least once: if the API stops between the confirmation and the delete, the event is published again with the same `message_id`, which consumers use to drop duplicates.
+O canal roda em modo confirm, então uma mensagem só conta como enviada quando o broker confirma. A entrega é at least once: se a API parar entre a confirmação e o delete, o evento é publicado de novo com o mesmo `message_id`, que os consumidores usam para descartar duplicatas.
 
-### Consuming policy.issued
+### Consumindo policy.issued
 
-| Name | Kind | Purpose |
+| Nome | Tipo | Função |
 | --- | --- | --- |
-| `policy.issued` | quorum queue, bound to `insurance.events` | messages from the policy service |
-| `insurance.events.dlx` | direct exchange | receives what the queue dead letters |
-| `policy.issued.dlq` | quorum queue | messages that could not be applied |
+| `policy.issued` | quorum queue, ligada a `insurance.events` | mensagens do serviço de apólices |
+| `insurance.events.dlx` | exchange direct | recebe o que a fila manda para dead letter |
+| `policy.issued.dlq` | quorum queue | mensagens que não puderam ser aplicadas |
 
-Every failure is either permanent or transient:
+Toda falha é permanente ou transitória:
 
-- **Permanent**: invalid JSON, a missing field, a quote that does not exist or a quote that already has a different policy. The message is rejected without requeue and goes straight to the DLQ.
-- **Transient**, like the database being down: the message goes back to the queue. `x-delivery-limit` is 5, so after the sixth attempt it goes to the DLQ too, instead of looping forever.
+- **Permanente**: JSON inválido, campo ausente, cotação que não existe ou cotação que já tem outra apólice. A mensagem é rejeitada sem requeue e vai direto para a DLQ.
+- **Transitória**, como o banco fora do ar: a mensagem volta para a fila. O `x-delivery-limit` é 5, então depois da sexta tentativa ela também vai para a DLQ, em vez de ficar em loop para sempre.
 
-Dead lettering uses the `at-least-once` strategy with `reject-publish` overflow, so the broker does not lose a message on its way to the DLQ.
+O dead lettering usa a estratégia `at-least-once` com overflow `reject-publish`, então o broker não perde a mensagem no caminho para a DLQ.
 
-The `UPDATE` keeps the first policy with `coalesce`: the same policy again changes nothing, not even `updated_at`, and a different one returns `ErrPolicyAlreadyAttached`. Reading and then writing would leave a window between two instances, and a single statement does not.
+O `UPDATE` mantém a primeira apólice com `coalesce`: a mesma apólice de novo não muda nada, nem o `updated_at`, e uma diferente retorna `ErrPolicyAlreadyAttached`. Ler e depois escrever deixaria uma janela entre duas instâncias, e um único comando não deixa.
 
-The consumer has its own connection with a prefetch of 10. If it loses the connection, it retries after 1, 2, 4 and up to 30 seconds. On `SIGTERM`, the message in progress finishes and is acknowledged, and the ones still in the prefetch buffer go back to the queue.
+O consumer tem a própria conexão, com prefetch de 10. Se perder a conexão, ele tenta de novo depois de 1, 2, 4 e até 30 segundos. No `SIGTERM`, a mensagem em andamento termina e recebe o ack, e as que ainda estão no buffer do prefetch voltam para a fila.
 
-### Configuration
+### Configuração
 
-Everything comes from environment variables, validated by `config.Load()` at startup. A wrong value stops the API before it serves a request, with every problem in one message.
+Tudo vem de variáveis de ambiente, validadas por `config.Load()` na inicialização. Um valor errado impede a API de subir antes de atender qualquer requisição, com todos os problemas numa única mensagem.
 
-| Variable | Default |
+| Variável | Padrão |
 | --- | --- |
 | `PORT` | `8080` |
-| `DATABASE_URL` | required |
-| `RABBITMQ_URL` | required |
+| `DATABASE_URL` | obrigatória |
+| `RABBITMQ_URL` | obrigatória |
 | `RABBITMQ_TIMEOUT` | `5s` |
 | `CATALOG_URL` | `http://localhost:8081` |
 | `CATALOG_TIMEOUT` | `2s` |
@@ -305,94 +305,94 @@ Everything comes from environment variables, validated by `config.Load()` at sta
 | `OUTBOX_BATCH_SIZE` | `100` |
 | `API_DOCS_DIR` | `api` |
 
-### Security
+### Segurança
 
-The API was reviewed against the OWASP API Security Top 10:
+A API foi revisada com base no OWASP API Security Top 10:
 
-- Server timeouts for headers, reads, writes and idle connections, and a 1 MiB limit on the request body.
-- `Cache-Control: no-store`, `Content-Security-Policy: frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` on every response.
-- `415` for a body that is not JSON.
-- The Swagger UI loads its assets with Subresource Integrity hashes.
-- Secrets only come from the environment, and every Compose port is bound to `127.0.0.1`.
-- The image is distroless, with no shell or package manager, and runs as a non-root user.
+- Timeouts do servidor para headers, leitura, escrita e conexões ociosas, e limite de 1 MiB no corpo da requisição.
+- `Cache-Control: no-store`, `Content-Security-Policy: frame-ancestors 'none'` e `X-Content-Type-Options: nosniff` em toda resposta.
+- `415` para um corpo que não é JSON.
+- O Swagger UI carrega seus assets com hashes de Subresource Integrity.
+- Segredos só vêm do ambiente, e toda porta do Compose escuta apenas em `127.0.0.1`.
+- A imagem é distroless, sem shell nem gerenciador de pacotes, e roda com um usuário que não é root.
 
-### Tests
+### Testes
 
-The code was written test first. The domain and the use cases are tested without a database, a broker or HTTP, and the adapters against real PostgreSQL and RabbitMQ containers. A contract test checks the real handler responses against [`api/openapi.yaml`](api/openapi.yaml), so the docs cannot drift from the code.
+O código foi escrito com testes primeiro. O domínio e os casos de uso são testados sem banco, sem broker e sem HTTP, e os adapters contra containers reais de PostgreSQL e RabbitMQ. Um teste de contrato compara as respostas reais dos handlers com o [`api/openapi.yaml`](api/openapi.yaml), então a documentação não tem como se afastar do código.
 
-The end to end test calls the same `run(ctx)` as `main`, against PostgreSQL, RabbitMQ, Redis and WireMock. It follows a quote from the `POST` to the issued policy, and stops the API in the middle of attaching a policy. Every production package under `internal/` has 100% coverage. `domaintest` and `testsupport` are test helpers, and `cmd/api` is at 88.6% because `main()` only runs as the real process. The tests were also checked with hand-made mutation testing: break the code on purpose and expect a test to fail.
+O teste end to end chama o mesmo `run(ctx)` do `main`, contra PostgreSQL, RabbitMQ, Redis e WireMock. Ele acompanha uma cotação do `POST` até a apólice emitida, e para a API no meio da associação de uma apólice. Todo pacote de produção em `internal/` tem 100% de cobertura. `domaintest` e `testsupport` são helpers de teste, e `cmd/api` está em 88,6% porque `main()` só roda como o processo real. Os testes também foram conferidos com testes de mutação feitos à mão: quebrar o código de propósito e esperar que algum teste falhe.
 
-## Observability
+## Observabilidade
 
 ### Logs
 
-Logs are JSON lines on stdout, written with `log/slog`, with the fields of the syslog standard ([RFC 5424](https://www.rfc-editor.org/rfc/rfc5424)):
+Os logs são linhas JSON no stdout, escritas com `log/slog`, com os campos do padrão syslog ([RFC 5424](https://www.rfc-editor.org/rfc/rfc5424)):
 
 ```json
 {"timestamp":"2026-12-08T20:12:15.504157Z","level":"informational","msg":"request completed","hostname":"f341320d41d3","app_name":"insurance-quote-api","procid":"1","msgid":"http.request","method":"POST","route":"/quotes","path":"/quotes","status":201,"duration_ms":62.774,"severity":6,"request_id":"RVX2HUX3GJGUYZ6AKV3QWU3ZUI","trace_id":"d68bb2d9a8111ef3f3ed212d236a3bd5","span_id":"68ad5bcec3a4b9d8"}
 ```
 
-- `level` and `severity` use the 8 syslog severities, from `emergency` (0) to `debug` (7).
-- `msgid` identifies the event and never changes, even if the message text does. Alerts and searches should use it.
-- `request_id` is on every line written during a request, and `trace_id` and `span_id` on every line written inside a span.
+- `level` e `severity` usam as 8 severidades do syslog, de `emergency` (0) a `debug` (7).
+- `msgid` identifica o evento e nunca muda, mesmo que o texto da mensagem mude. Alertas e buscas devem usá-lo.
+- `request_id` está em toda linha escrita durante uma requisição, e `trace_id` e `span_id` em toda linha escrita dentro de um span.
 
-| `msgid` | Level | When |
+| `msgid` | Nível | Quando |
 | --- | --- | --- |
-| `server.listening` | notice | the API started |
-| `server.shutting_down` | notice | the API received `SIGTERM` |
-| `server.failed` | critical | the API could not start or stopped with an error |
-| `http.request` | informational | a request finished, with method, route, status and duration |
-| `quote.create_failed`, `quote.get_failed` | error | a request answered `500` |
-| `readiness.check_failed` | warning | a `/ready` check is down |
-| `catalog.cache.read_failed`, `catalog.cache.write_failed`, `catalog.cache.invalid_entry`, `catalog.cache.encode_failed` | warning | Redis failed and the API went to the catalog |
-| `outbox.relay_failed` | error | the relay could not publish |
-| `policy.attached` | informational | a policy was stored on its quote |
-| `policy.dead_lettered` | warning | a `policy.issued` message went to the DLQ |
-| `policy.requeued` | error | a `policy.issued` message went back to the queue |
-| `policy.consumer.disconnected` | error | the consumer lost RabbitMQ and will retry |
-| `tracing.failed`, `tracing.flush_failed` | warning | spans could not be exported |
+| `server.listening` | notice | a API subiu |
+| `server.shutting_down` | notice | a API recebeu `SIGTERM` |
+| `server.failed` | critical | a API não conseguiu subir ou parou com erro |
+| `http.request` | informational | uma requisição terminou, com método, rota, status e duração |
+| `quote.create_failed`, `quote.get_failed` | error | uma requisição respondeu `500` |
+| `readiness.check_failed` | warning | uma verificação do `/ready` está fora |
+| `catalog.cache.read_failed`, `catalog.cache.write_failed`, `catalog.cache.invalid_entry`, `catalog.cache.encode_failed` | warning | o Redis falhou e a API foi ao catálogo |
+| `outbox.relay_failed` | error | o relay não conseguiu publicar |
+| `policy.attached` | informational | uma apólice foi gravada na cotação |
+| `policy.dead_lettered` | warning | uma mensagem `policy.issued` foi para a DLQ |
+| `policy.requeued` | error | uma mensagem `policy.issued` voltou para a fila |
+| `policy.consumer.disconnected` | error | o consumer perdeu o RabbitMQ e vai tentar de novo |
+| `tracing.failed`, `tracing.flush_failed` | warning | spans não puderam ser exportados |
 
-The `http.request` lines of `/health`, `/ready` and `/metrics` are written at `debug`, which is below the default level. Probes and scrapes run every few seconds and would bury the real traffic.
+As linhas `http.request` de `/health`, `/ready` e `/metrics` são escritas em `debug`, abaixo do nível padrão. Probes e scrapes rodam a cada poucos segundos e esconderiam o tráfego real.
 
 ### Request id
 
-Every response has an `X-Request-ID` header. A caller's id is kept when it has 1 to 64 letters, digits, `.`, `_` or `-`. Otherwise the API generates one, so a malicious header cannot forge or break log lines. Send your own id to find your request in the logs:
+Toda resposta tem o header `X-Request-ID`. O id enviado pelo cliente é mantido quando tem de 1 a 64 letras, dígitos, `.`, `_` ou `-`. Caso contrário a API gera um, então um header malicioso não consegue forjar nem quebrar linhas de log. Envie seu próprio id para achar sua requisição nos logs:
 
 ```sh
 curl -i localhost:8080/quotes/1 -H 'X-Request-ID: my-request-1'
 docker compose logs api | grep my-request-1
 ```
 
-### Health and readiness
+### Health e readiness
 
-| Route | Kind | Answers |
+| Rota | Tipo | Responde |
 | --- | --- | --- |
-| `/health` | liveness | `200` while the process is running |
-| `/ready` | readiness | `200` when every check is up, `503` otherwise, with each check as `up` or `down` |
+| `/health` | liveness | `200` enquanto o processo está rodando |
+| `/ready` | readiness | `200` quando todas as verificações estão de pé, `503` caso contrário, com cada verificação como `up` ou `down` |
 
-`/ready` has two checks:
+O `/ready` tem duas verificações:
 
-- `database` pings PostgreSQL on every call, with a 2 second timeout.
-- `consumer` turns `up` after the first time the `policy.issued` consumer subscribes to its queue, and stays up.
+- `database` faz ping no PostgreSQL a cada chamada, com timeout de 2 segundos.
+- `consumer` fica `up` depois da primeira vez que o consumer de `policy.issued` se inscreve na fila, e continua assim.
 
-The consumer check does not go back down when RabbitMQ drops, because the consumer already reconnects on its own. Taking every pod out of the load balancer would only break `POST /quotes`, which does not need the broker thanks to the outbox.
+A verificação do consumer não volta para `down` quando o RabbitMQ cai, porque o consumer já se reconecta sozinho. Tirar todos os pods do load balancer só quebraria o `POST /quotes`, que graças ao outbox não precisa do broker.
 
-### Metrics
+### Métricas
 
-`/metrics` serves the Prometheus text format:
+O `/metrics` serve o formato texto do Prometheus:
 
-| Metric | Type | Labels |
+| Métrica | Tipo | Labels |
 | --- | --- | --- |
 | `http_server_request_duration_seconds` | histogram | `method`, `route`, `code` |
-| `policy_issued_messages_total` | counter | `outcome`: `attached`, `dead_lettered` or `requeued` |
-| `go_*`, `process_*` | | Go runtime and process collectors |
+| `policy_issued_messages_total` | counter | `outcome`: `attached`, `dead_lettered` ou `requeued` |
+| `go_*`, `process_*` | | coletores do runtime do Go e do processo |
 
-- The histogram name follows the OpenTelemetry HTTP semantic conventions.
-- `route` is the route template, like `/quotes/{id}`, so the number of series does not grow with the ids.
-- Methods outside the HTTP standard become `_OTHER`, so made-up methods cannot create new series either.
-- The three outcomes start at zero, so `rate()` works before the first message.
+- O nome do histograma segue as convenções semânticas de HTTP do OpenTelemetry.
+- `route` é o template da rota, como `/quotes/{id}`, então o número de séries não cresce com os ids.
+- Métodos fora do padrão HTTP viram `_OTHER`, então métodos inventados também não criam séries novas.
+- Os três outcomes começam em zero, então o `rate()` funciona antes da primeira mensagem.
 
-Some useful queries:
+Algumas queries úteis:
 
 ```promql
 histogram_quantile(0.99, sum by (le, route) (rate(http_server_request_duration_seconds_bucket[5m])))
@@ -400,52 +400,52 @@ sum by (route) (rate(http_server_request_duration_seconds_count{code=~"5.."}[5m]
 increase(policy_issued_messages_total{outcome="dead_lettered"}[1h])
 ```
 
-`/metrics` is served on the same port as the API. In production, the ingress should not expose it to the internet.
+O `/metrics` é servido na mesma porta da API. Em produção, o ingress não deve expô-lo para a internet.
 
 ### Traces
 
-Tracing uses the OpenTelemetry SDK, configured by the standard [`OTEL_*` environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/):
+O tracing usa o SDK do OpenTelemetry, configurado pelas [variáveis de ambiente `OTEL_*`](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/) padrão:
 
-| Variable | In Compose | Purpose |
+| Variável | No Compose | Função |
 | --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://jaeger:4318` | where spans are sent, over OTLP/HTTP |
-| `OTEL_SERVICE_NAME` | | overrides the service name, `insurance-quote-api` by default |
-| `OTEL_TRACES_EXPORTER` | | `otlp` by default, `console` or `none` to change it |
-| `OTEL_TRACES_SAMPLER` | | `parentbased_always_on` by default |
-| `OTEL_RESOURCE_ATTRIBUTES` | | extra attributes, like `deployment.environment.name=staging` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://jaeger:4318` | para onde os spans são enviados, via OTLP/HTTP |
+| `OTEL_SERVICE_NAME` | | substitui o nome do serviço, `insurance-quote-api` por padrão |
+| `OTEL_TRACES_EXPORTER` | | `otlp` por padrão, `console` ou `none` para mudar |
+| `OTEL_TRACES_SAMPLER` | | `parentbased_always_on` por padrão |
+| `OTEL_RESOURCE_ATTRIBUTES` | | atributos extras, como `deployment.environment.name=staging` |
 
-The Go exporter uses HTTPS unless the endpoint says otherwise, so a local collector needs the `http://` prefix. When running the API outside Compose, point it to `http://localhost:4318`.
+O exporter do Go usa HTTPS a menos que o endpoint diga o contrário, então um collector local precisa do prefixo `http://`. Ao rodar a API fora do Compose, aponte para `http://localhost:4318`.
 
-Spans are created for:
+São criados spans para:
 
-- every request, named after its route (`POST /quotes`), except `/health`, `/ready` and `/metrics`;
-- each HTTP call to the catalog (a cache hit makes none);
-- each Redis command;
-- each publish to RabbitMQ (`publish insurance.events`);
-- each `policy.issued` message processed (`process policy.issued`).
+- toda requisição, com o nome da rota (`POST /quotes`), exceto `/health`, `/ready` e `/metrics`;
+- cada chamada HTTP ao catálogo (um acerto no cache não gera nenhuma);
+- cada comando do Redis;
+- cada publicação no RabbitMQ (`publish insurance.events`);
+- cada mensagem `policy.issued` processada (`process policy.issued`).
 
-Context crosses process boundaries in the W3C `traceparent` header, both in HTTP and in AMQP headers. It also crosses the outbox: the event row stores the trace context of the request, so the relay's publish joins the request's trace even though it runs later.
+O contexto atravessa os limites entre processos no header W3C `traceparent`, tanto no HTTP quanto nos headers AMQP. Ele também atravessa o outbox: a linha do evento guarda o trace context da requisição, então a publicação feita pelo relay entra no trace da requisição mesmo rodando depois.
 
-To see a trace, create a quote and open the Jaeger UI at http://localhost:16686, choose the `insurance-quote-api` service and find the `POST /quotes` trace. After you publish a `policy.issued` for the quote, its `process policy.issued` span shows up too.
+Para ver um trace, crie uma cotação e abra o Jaeger UI em http://localhost:16686, escolha o serviço `insurance-quote-api` e procure o trace `POST /quotes`. Depois que você publica um `policy.issued` para a cotação, o span `process policy.issued` também aparece.
 
-PostgreSQL queries have no span of their own: the only pgx instrumentation is a community package, not an official OpenTelemetry one. Each new Redis connection shows a `client` span with the error `unknown subcommand 'maint_notifications'`. The go-redis client asks whether the server supports maintenance notifications, a feature open source Redis does not have, and carries on without it.
+As queries do PostgreSQL não têm span próprio: a única instrumentação do pgx é um pacote da comunidade, não um oficial do OpenTelemetry. Cada nova conexão do Redis mostra um span `client` com o erro `unknown subcommand 'maint_notifications'`. O cliente go-redis pergunta se o servidor suporta notificações de manutenção, um recurso que o Redis open source não tem, e segue sem ele.
 
-## Assumptions
+## Premissas
 
-- The challenge does not define the catalog's routes, so the mock serves `GET /products/{id}` and `GET /offers/{id}`.
-- The diagram names the queues `insurance-quote-received` and `insurance-policy-created`. Here they are `quote.received` and `policy.issued`, routing keys on the `insurance.events` topic exchange that follow the `domain.event` convention. "Issued" is the word the challenge uses for the policy.
-- An offer belongs to a product when `offer.product_id` matches the request and the product lists the offer.
-- Amounts are compared in cents, and coverage and assistance names are compared exactly as the catalog spells them.
-- The customer fields are free, as the challenge says. The `customer` object must be sent, but none of its fields is required and the email and the date of birth are not format-checked. The quote keeps the seven fields of the challenge: a missing one comes back empty and an unknown one is ignored, like anywhere else in the body.
-- A product or offer that does not exist is the client's mistake, so it is a `422`, not a `500`.
-- `policy_id` and `quote_id` in `policy.issued` are positive integers, and `issued_at` is an RFC 3339 timestamp.
-- `issued_at` is required and logged, but not stored: the quote in the challenge has no field for it.
-- `policy.issued` messages are processed one at a time, with a prefetch of 10. Order is not guaranteed after a requeue, and does not need to be: each message touches one quote.
-- Authentication belongs to an API gateway with OAuth2 in front of the API. Without it, the sequential id would let anyone list other people's quotes (OWASP API1).
-- The credentials in `docker-compose.yml` are for local use only. In production, PostgreSQL would use `sslmode=verify-full`, Redis a password and TLS, and HSTS would be sent by whatever terminates TLS.
+- O desafio não define as rotas do catálogo, então o mock serve `GET /products/{id}` e `GET /offers/{id}`.
+- O diagrama chama as filas de `insurance-quote-received` e `insurance-policy-created`. Aqui elas são `quote.received` e `policy.issued`, routing keys no exchange topic `insurance.events` que seguem a convenção `dominio.evento`. "Issued" corresponde a "emitida", a palavra que o desafio usa para a apólice.
+- Uma oferta pertence a um produto quando `offer.product_id` bate com a requisição e o produto lista a oferta.
+- Os valores são comparados em centavos, e os nomes de coberturas e assistências são comparados exatamente como o catálogo os escreve.
+- Os campos do cliente são livres, como o desafio diz. O objeto `customer` precisa ser enviado, mas nenhum dos seus campos é obrigatório, e o e-mail e a data de nascimento não têm o formato validado. A cotação guarda os sete campos do desafio: um ausente volta vazio e um desconhecido é ignorado, como em qualquer outra parte do corpo.
+- Um produto ou oferta que não existe é erro do cliente, então é `422`, não `500`.
+- `policy_id` e `quote_id` em `policy.issued` são inteiros positivos, e `issued_at` é um timestamp RFC 3339.
+- `issued_at` é obrigatório e vai para o log, mas não é gravado: a cotação do desafio não tem campo para ele.
+- As mensagens `policy.issued` são processadas uma de cada vez, com prefetch de 10. A ordem não é garantida depois de um requeue, e não precisa ser: cada mensagem mexe em uma só cotação.
+- A autenticação fica num API gateway com OAuth2 na frente da API. Sem ele, o id sequencial deixaria qualquer um listar cotações de outras pessoas (OWASP API1).
+- As credenciais do `docker-compose.yml` são só para uso local. Em produção, o PostgreSQL usaria `sslmode=verify-full`, o Redis senha e TLS, e o HSTS seria enviado por quem termina o TLS.
 
-## Possible improvements
+## Melhorias possíveis
 
-- Wake the relay with PostgreSQL `LISTEN/NOTIFY` instead of polling every second.
-- Give the relay an exponential backoff. Today a long broker outage logs one error per second.
-- Deploy to Cloud Run with Terraform. The consumer needs CPU always allocated and at least one instance, because Cloud Run throttles the CPU outside HTTP requests.
+- Acordar o relay com `LISTEN/NOTIFY` do PostgreSQL em vez de consultar a cada segundo.
+- Dar ao relay um backoff exponencial. Hoje uma queda longa do broker gera um erro de log por segundo.
+- Fazer o deploy no Cloud Run com Terraform. O consumer precisa de CPU sempre alocada e de pelo menos uma instância, porque o Cloud Run limita a CPU fora das requisições HTTP.
