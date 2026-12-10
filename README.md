@@ -433,6 +433,7 @@ PostgreSQL queries have no span of their own: the only pgx instrumentation is a 
 ## Assumptions
 
 - The challenge does not define the catalog's routes, so the mock serves `GET /products/{id}` and `GET /offers/{id}`.
+- The diagram names the queues `insurance-quote-received` and `insurance-policy-created`. Here they are `quote.received` and `policy.issued`, routing keys on the `insurance.events` topic exchange that follow the `domain.event` convention. "Issued" is the word the challenge uses for the policy.
 - An offer belongs to a product when `offer.product_id` matches the request and the product lists the offer.
 - Amounts are compared in cents, and coverage and assistance names are compared exactly as the catalog spells them.
 - The customer fields are free, as the challenge says. The `customer` object must be sent, but none of its fields is required and the email and the date of birth are not format-checked. The quote keeps the seven fields of the challenge: a missing one comes back empty and an unknown one is ignored, like anywhere else in the body.
