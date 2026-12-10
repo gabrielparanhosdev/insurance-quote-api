@@ -45,7 +45,7 @@ func NewMetrics() *Metrics {
 		}, []string{"method", "route", "code"}),
 		policyMessages: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "policy_issued_messages_total",
-			Help: "policy.issued messages handled by the consumer, by outcome.",
+			Help: "insurance-policy-created messages handled by the consumer, by outcome.",
 		}, []string{"outcome"}),
 	}
 	m.registry.MustRegister(

@@ -41,7 +41,7 @@ paths:
       operationId: getReadiness
       summary: Readiness check
       description: >-
-        Ready once the database answers and the policy.issued consumer has
+        Ready once the database answers and the insurance-policy-created consumer has
         subscribed to its queue. The consumer stays ready while it reconnects
         to the broker, since the HTTP endpoints do not depend on it.
       parameters:
@@ -81,7 +81,7 @@ paths:
       operationId: getMetrics
       summary: Prometheus metrics
       description: >-
-        Request durations by method, route and status code, policy.issued
+        Request durations by method, route and status code, insurance-policy-created
         messages by outcome, and the Go runtime and process metrics, in the
         Prometheus text exposition format.
       parameters:
@@ -108,7 +108,7 @@ paths:
         - $ref: "#/components/parameters/RequestId"
       description: >-
         Validates the quote against the catalog product and offer, stores it
-        and publishes the quote.received event. All rule violations are
+        and publishes the insurance-quote-received event. All rule violations are
         returned at once.
       requestBody:
         required: true

@@ -147,11 +147,11 @@ func (c *Consumer) handle(ctx context.Context, delivery amqp.Delivery) {
 		c.metrics.CountPolicyMessage(observability.PolicyAttached)
 		_ = delivery.Ack(false)
 	case rejected(err):
-		c.logger.WarnContext(ctx, "policy.issued dead lettered", append(attrs, observability.MsgID("policy.dead_lettered"), "error", err)...)
+		c.logger.WarnContext(ctx, "insurance-policy-created message dead lettered", append(attrs, observability.MsgID("policy.dead_lettered"), "error", err)...)
 		c.metrics.CountPolicyMessage(observability.PolicyDeadLettered)
 		_ = delivery.Reject(false)
 	default:
-		c.logger.ErrorContext(ctx, "policy.issued requeued", append(attrs, observability.MsgID("policy.requeued"), "error", err)...)
+		c.logger.ErrorContext(ctx, "insurance-policy-created message requeued", append(attrs, observability.MsgID("policy.requeued"), "error", err)...)
 		c.metrics.CountPolicyMessage(observability.PolicyRequeued)
 		_ = delivery.Reject(true)
 	}

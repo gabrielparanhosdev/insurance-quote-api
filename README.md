@@ -1,14 +1,14 @@
 # Insurance Quote API
 
-API REST em Go que recebe cotações de seguro, valida cada uma contra um catálogo de produtos, grava no banco e avisa o serviço de apólices pelo RabbitMQ. Quando o serviço de apólices emite a apólice, a API recebe uma mensagem `policy.issued` e associa o id da apólice à cotação.
+API REST em Go que recebe cotações de seguro, valida cada uma contra um catálogo de produtos, grava no banco e avisa o serviço de apólices pelo RabbitMQ. Quando o serviço de apólices emite a apólice, a API recebe uma mensagem `insurance-policy-created` e associa o id da apólice à cotação.
 
 ```
 cliente ──HTTP──▶ API ──HTTP──▶ Catálogo (WireMock, cache em memória e Redis)
                    │
                    ├──SQL──▶ PostgreSQL (quotes + outbox)
                    │
-                   ├──publica quote.received──▶ RabbitMQ ──▶ serviço de apólices
-                   └◀──consome policy.issued─── RabbitMQ ◀──┘
+                   ├──publica insurance-quote-received──▶ RabbitMQ ──▶ serviço de apólices
+                   └◀──consome insurance-policy-created── RabbitMQ ◀──┘
 ```
 
 ## Como executar
@@ -114,12 +114,12 @@ O mock do catálogo serve o produto e a oferta do desafio, e mais alguns que vio
 
 ## Simulando o serviço de apólices
 
-Depois que uma cotação é criada, uma mensagem `quote.received` chega na fila `quote.received`. O serviço de apólices não faz parte deste projeto, então você faz o papel dele pela interface do RabbitMQ.
+Depois que uma cotação é criada, uma mensagem `insurance-quote-received` chega na fila `insurance-quote-received`. O serviço de apólices não faz parte deste projeto, então você faz o papel dele pela interface do RabbitMQ.
 
 1. Abra http://localhost:15672 e entre com `quotes` / `quotes`.
-2. Em **Queues and Streams**, abra `quote.received` e use **Get messages** para ver a cotação enviada.
+2. Em **Queues and Streams**, abra `insurance-quote-received` e use **Get messages** para ver a cotação enviada.
 3. Em **Exchanges**, abra `insurance.events` e, em **Publish message**, preencha:
-   - **Routing key**: `policy.issued`
+   - **Routing key**: `insurance-policy-created`
    - **Properties**: `content_type` = `application/json`
    - **Payload**, com o `quote_id` da cotação que você criou:
 
@@ -134,10 +134,10 @@ A mesma mensagem pode ser publicada pelo terminal, pela API de management:
 ```sh
 curl -u quotes:quotes localhost:15672/api/exchanges/%2F/insurance.events/publish \
   -H 'Content-Type: application/json' \
-  -d '{"routing_key":"policy.issued","properties":{"content_type":"application/json"},"payload":"{\"policy_id\":756969,\"quote_id\":1,\"issued_at\":\"2026-12-08T10:00:00Z\"}","payload_encoding":"string"}'
+  -d '{"routing_key":"insurance-policy-created","properties":{"content_type":"application/json"},"payload":"{\"policy_id\":756969,\"quote_id\":1,\"issued_at\":\"2026-12-08T10:00:00Z\"}","payload_encoding":"string"}'
 ```
 
-Uma mensagem que não pode ser aplicada vai para a fila `policy.issued.dlq` em vez de travar o consumer: JSON inválido, campo ausente, cotação que não existe ou cotação que já tem outra apólice. Publicar a mesma apólice duas vezes não muda nada.
+Uma mensagem que não pode ser aplicada vai para a fila `insurance-policy-created.dlq` em vez de travar o consumer: JSON inválido, campo ausente, cotação que não existe ou cotação que já tem outra apólice. Publicar a mesma apólice duas vezes não muda nada.
 
 ## Rodando os testes
 
@@ -187,13 +187,13 @@ As portas ficam em [`internal/application/ports.go`](internal/application/ports.
 1. O handler decodifica o JSON e confere os campos obrigatórios. Problemas aqui são `400`.
 2. `CreateQuote` busca o produto e a oferta pela porta `Catalog`.
 3. `domain.ValidateQuote` roda todas as regras e junta todas as violações. Qualquer violação é `422`.
-4. O repositório grava a cotação e o evento `quote.received` dela num único comando SQL.
+4. O repositório grava a cotação e o evento `insurance-quote-received` dela num único comando SQL.
 5. A API responde `201` com a cotação.
 6. Em segundo plano, o relay do outbox publica o evento no RabbitMQ.
 
 ### Associando uma apólice
 
-1. O consumer recebe `policy.issued` e decodifica a mensagem.
+1. O consumer recebe `insurance-policy-created` e decodifica a mensagem.
 2. `AttachPolicy` grava o id da apólice na cotação com um único `UPDATE` atômico.
 3. Só então a mensagem recebe o ack.
 
@@ -245,20 +245,20 @@ A tabela `quotes` usa `BIGINT GENERATED ALWAYS AS IDENTITY` para o id numérico,
 
 Gravar a cotação e publicar no RabbitMQ não podem ser uma única transação. Se a publicação acontecesse durante a requisição, uma queda do broker deixaria uma cotação gravada sem evento, ou responderia `500` para uma cotação que foi salva.
 
-Em vez disso, a cotação e uma linha `quote.received` na tabela `outbox` são inseridas por um único comando SQL com duas CTEs, então ou as duas existem ou nenhuma existe. O id do evento vem do `uuidv7()` nativo do PostgreSQL, que é ordenado por tempo.
+Em vez disso, a cotação e uma linha `insurance-quote-received` na tabela `outbox` são inseridas por um único comando SQL com duas CTEs, então ou as duas existem ou nenhuma existe. O id do evento vem do `uuidv7()` nativo do PostgreSQL, que é ordenado por tempo.
 
 Um relay roda dentro da API. A cada segundo, ele pega até 100 eventos com `FOR UPDATE SKIP LOCKED`, publica um por um, espera a confirmação do broker e apaga cada um. No primeiro erro ele para e tenta de novo no ciclo seguinte. Várias instâncias podem rodar o relay sem pegar o mesmo evento, e uma cotação é criada mesmo com o broker fora: o evento espera no banco.
 
-### Publicando quote.received
+### Publicando insurance-quote-received
 
-O evento vai para o exchange topic `insurance.events` com a routing key `quote.received`, e cai na quorum queue de mesmo nome.
+O evento vai para o exchange topic `insurance.events` com a routing key `insurance-quote-received`, e cai na quorum queue de mesmo nome.
 
 | Propriedade | Valor |
 | --- | --- |
 | `content_type` | `application/json` |
 | `delivery_mode` | `2` (persistente) |
 | `message_id` | o id do evento no outbox, o mesmo em toda nova tentativa |
-| `type` | `quote.received` |
+| `type` | `insurance-quote-received` |
 | `timestamp` | quando o evento foi escrito no outbox, junto com a cotação |
 | header `traceparent` | o trace context W3C da requisição que criou a cotação |
 
@@ -266,13 +266,13 @@ O corpo é a cotação, no mesmo formato do `GET /quotes/{id}`. Veja [`quote_rec
 
 O canal roda em modo confirm, então uma mensagem só conta como enviada quando o broker confirma. A entrega é at least once: se a API parar entre a confirmação e o delete, o evento é publicado de novo com o mesmo `message_id`, que os consumidores usam para descartar duplicatas.
 
-### Consumindo policy.issued
+### Consumindo insurance-policy-created
 
 | Nome | Tipo | Função |
 | --- | --- | --- |
-| `policy.issued` | quorum queue, ligada a `insurance.events` | mensagens do serviço de apólices |
+| `insurance-policy-created` | quorum queue, ligada a `insurance.events` | mensagens do serviço de apólices |
 | `insurance.events.dlx` | exchange direct | recebe o que a fila manda para dead letter |
-| `policy.issued.dlq` | quorum queue | mensagens que não puderam ser aplicadas |
+| `insurance-policy-created.dlq` | quorum queue | mensagens que não puderam ser aplicadas |
 
 Toda falha é permanente ou transitória:
 
@@ -347,8 +347,8 @@ Os logs são linhas JSON no stdout, escritas com `log/slog`, com os campos do pa
 | `catalog.cache.read_failed`, `catalog.cache.write_failed`, `catalog.cache.invalid_entry`, `catalog.cache.encode_failed` | warning | o Redis falhou e a API foi ao catálogo |
 | `outbox.relay_failed` | error | o relay não conseguiu publicar |
 | `policy.attached` | informational | uma apólice foi gravada na cotação |
-| `policy.dead_lettered` | warning | uma mensagem `policy.issued` foi para a DLQ |
-| `policy.requeued` | error | uma mensagem `policy.issued` voltou para a fila |
+| `policy.dead_lettered` | warning | uma mensagem `insurance-policy-created` foi para a DLQ |
+| `policy.requeued` | error | uma mensagem `insurance-policy-created` voltou para a fila |
 | `policy.consumer.disconnected` | error | o consumer perdeu o RabbitMQ e vai tentar de novo |
 | `tracing.failed`, `tracing.flush_failed` | warning | spans não puderam ser exportados |
 
@@ -373,7 +373,7 @@ docker compose logs api | grep my-request-1
 O `/ready` tem duas verificações:
 
 - `database` faz ping no PostgreSQL a cada chamada, com timeout de 2 segundos.
-- `consumer` fica `up` depois da primeira vez que o consumer de `policy.issued` se inscreve na fila, e continua assim.
+- `consumer` fica `up` depois da primeira vez que o consumer de `insurance-policy-created` se inscreve na fila, e continua assim.
 
 A verificação do consumer não volta para `down` quando o RabbitMQ cai, porque o consumer já se reconecta sozinho. Tirar todos os pods do load balancer só quebraria o `POST /quotes`, que graças ao outbox não precisa do broker.
 
@@ -422,25 +422,25 @@ São criados spans para:
 - cada chamada HTTP ao catálogo (um acerto no cache não gera nenhuma);
 - cada comando do Redis;
 - cada publicação no RabbitMQ (`publish insurance.events`);
-- cada mensagem `policy.issued` processada (`process policy.issued`).
+- cada mensagem `insurance-policy-created` processada (`process insurance-policy-created`).
 
 O contexto atravessa os limites entre processos no header W3C `traceparent`, tanto no HTTP quanto nos headers AMQP. Ele também atravessa o outbox: a linha do evento guarda o trace context da requisição, então a publicação feita pelo relay entra no trace da requisição mesmo rodando depois.
 
-Para ver um trace, crie uma cotação e abra o Jaeger UI em http://localhost:16686, escolha o serviço `insurance-quote-api` e procure o trace `POST /quotes`. Depois que você publica um `policy.issued` para a cotação, o span `process policy.issued` também aparece.
+Para ver um trace, crie uma cotação e abra o Jaeger UI em http://localhost:16686, escolha o serviço `insurance-quote-api` e procure o trace `POST /quotes`. Depois que você publica um `insurance-policy-created` para a cotação, o span `process insurance-policy-created` também aparece.
 
 As queries do PostgreSQL não têm span próprio: a única instrumentação do pgx é um pacote da comunidade, não um oficial do OpenTelemetry. Cada nova conexão do Redis mostra um span `client` com o erro `unknown subcommand 'maint_notifications'`. O cliente go-redis pergunta se o servidor suporta notificações de manutenção, um recurso que o Redis open source não tem, e segue sem ele.
 
 ## Premissas
 
 - O desafio não define as rotas do catálogo, então o mock serve `GET /products/{id}` e `GET /offers/{id}`.
-- O diagrama chama as filas de `insurance-quote-received` e `insurance-policy-created`. Aqui elas são `quote.received` e `policy.issued`, routing keys no exchange topic `insurance.events` que seguem a convenção `dominio.evento`. "Issued" corresponde a "emitida", a palavra que o desafio usa para a apólice.
+- Os nomes das filas `insurance-quote-received` e `insurance-policy-created` vêm do diagrama do desafio e são tratados como contrato com o serviço de apólices. Cada fila usa o próprio nome como routing key. O diagrama não define exchange, então os dois eventos passam pelo exchange topic `insurance.events`.
 - Uma oferta pertence a um produto quando `offer.product_id` bate com a requisição e o produto lista a oferta.
 - Os valores são comparados em centavos, e os nomes de coberturas e assistências são comparados exatamente como o catálogo os escreve.
 - Os campos do cliente são livres, como o desafio diz. O objeto `customer` precisa ser enviado, mas nenhum dos seus campos é obrigatório, e o e-mail e a data de nascimento não têm o formato validado. A cotação guarda os sete campos do desafio: um ausente volta vazio e um desconhecido é ignorado, como em qualquer outra parte do corpo.
 - Um produto ou oferta que não existe é erro do cliente, então é `422`, não `500`.
-- `policy_id` e `quote_id` em `policy.issued` são inteiros positivos, e `issued_at` é um timestamp RFC 3339.
+- `policy_id` e `quote_id` em `insurance-policy-created` são inteiros positivos, e `issued_at` é um timestamp RFC 3339.
 - `issued_at` é obrigatório e vai para o log, mas não é gravado: a cotação do desafio não tem campo para ele.
-- As mensagens `policy.issued` são processadas uma de cada vez, com prefetch de 10. A ordem não é garantida depois de um requeue, e não precisa ser: cada mensagem mexe em uma só cotação.
+- As mensagens `insurance-policy-created` são processadas uma de cada vez, com prefetch de 10. A ordem não é garantida depois de um requeue, e não precisa ser: cada mensagem mexe em uma só cotação.
 - A autenticação fica num API gateway com OAuth2 na frente da API. Sem ele, o id sequencial deixaria qualquer um listar cotações de outras pessoas (OWASP API1).
 - As credenciais do `docker-compose.yml` são só para uso local. Em produção, o PostgreSQL usaria `sslmode=verify-full`, o Redis senha e TLS, e o HSTS seria enviado por quem termina o TLS.
 

@@ -9,9 +9,9 @@ import (
 const (
 	eventsExchange     = "insurance.events"
 	deadLetterExchange = "insurance.events.dlx"
-	quoteReceived      = "quote.received"
-	policyIssued       = "policy.issued"
-	deadLetterQueue    = "policy.issued.dlq"
+	quoteReceived      = "insurance-quote-received"
+	policyIssued       = "insurance-policy-created"
+	deadLetterQueue    = "insurance-policy-created.dlq"
 	deliveryLimit      = 5
 )
 

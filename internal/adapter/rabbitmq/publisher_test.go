@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	queue   = "quote.received"
+	queue   = "insurance-quote-received"
 	eventID = "019b0f6e-5c00-7000-8000-000000000001"
 )
 
@@ -90,8 +90,8 @@ func TestPublisher(t *testing.T) {
 			t.Fatalf("expected durable quorum queue %s, got %v", queue, declared)
 		}
 		bindings := b.admin(t, http.MethodGet, "bindings/"+url.PathEscape(vhost)+"/e/"+exchange+"/q/"+queue, "")
-		if !strings.Contains(string(bindings), `"routing_key":"quote.received"`) {
-			t.Fatalf("expected %s bound to %s with key quote.received, got %s", queue, exchange, bindings)
+		if !strings.Contains(string(bindings), `"routing_key":"insurance-quote-received"`) {
+			t.Fatalf("expected %s bound to %s with key insurance-quote-received, got %s", queue, exchange, bindings)
 		}
 	})
 
@@ -117,7 +117,7 @@ func TestPublisher(t *testing.T) {
 		_ = again.Close()
 	})
 
-	t.Run("publishes quote.received as a persistent json message", func(t *testing.T) {
+	t.Run("publishes insurance-quote-received as a persistent json message", func(t *testing.T) {
 		vhost := b.vhost(t)
 		publisher := b.publisher(t, vhost)
 
@@ -134,10 +134,10 @@ func TestPublisher(t *testing.T) {
 			t.Fatalf("read golden message: %v", err)
 		}
 		assertSameJSON(t, want, message.Body)
-		if message.Exchange != exchange || message.RoutingKey != "quote.received" {
-			t.Fatalf("expected %s with key quote.received, got %s with key %s", exchange, message.Exchange, message.RoutingKey)
+		if message.Exchange != exchange || message.RoutingKey != "insurance-quote-received" {
+			t.Fatalf("expected %s with key insurance-quote-received, got %s with key %s", exchange, message.Exchange, message.RoutingKey)
 		}
-		if message.ContentType != "application/json" || message.DeliveryMode != amqp.Persistent || message.Type != "quote.received" {
+		if message.ContentType != "application/json" || message.DeliveryMode != amqp.Persistent || message.Type != "insurance-quote-received" {
 			t.Fatalf("unexpected properties: content type %q, delivery mode %d, type %q", message.ContentType, message.DeliveryMode, message.Type)
 		}
 		if message.MessageId != eventID || !message.Timestamp.Equal(storedQuote().CreatedAt) {
@@ -169,7 +169,7 @@ func TestPublisher(t *testing.T) {
 			"messaging.operation.type":         "send",
 			"messaging.operation.name":         "publish",
 			"messaging.destination.name":       exchange,
-			"rabbitmq.destination.routing_key": "quote.received",
+			"rabbitmq.destination.routing_key": "insurance-quote-received",
 			"messaging.message.id":             eventID,
 		} {
 			if got, _ := testsupport.SpanAttribute(span, key); got.AsString() != want {
@@ -244,7 +244,7 @@ func TestPublisher(t *testing.T) {
 		if _, err := channel.QueueDeclare("full", true, false, false, false, amqp.Table{"x-max-length": 0, "x-overflow": "reject-publish"}); err != nil {
 			t.Fatalf("declare full queue: %v", err)
 		}
-		if err := channel.QueueBind("full", "quote.received", exchange, false, nil); err != nil {
+		if err := channel.QueueBind("full", "insurance-quote-received", exchange, false, nil); err != nil {
 			t.Fatalf("bind full queue: %v", err)
 		}
 
@@ -293,7 +293,7 @@ func TestPublisher(t *testing.T) {
 		vhost := b.vhost(t)
 		publisher := b.publisher(t, vhost)
 
-		err := publisher.Publish(ctx, "quote.received", make(chan int))
+		err := publisher.Publish(ctx, "insurance-quote-received", make(chan int))
 
 		if err == nil {
 			t.Fatal("expected encode error, got nil")

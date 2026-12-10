@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	quoteReceived = "quote.received"
+	quoteReceived = "insurance-quote-received"
 
 	insertQuote = `
 		WITH inserted AS (

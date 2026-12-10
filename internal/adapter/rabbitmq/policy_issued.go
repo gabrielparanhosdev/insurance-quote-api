@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-var errInvalidMessage = errors.New("invalid policy.issued message")
+var errInvalidMessage = errors.New("invalid insurance-policy-created message")
 
 type policyIssuedMessage struct {
 	PolicyID int64

@@ -26,13 +26,13 @@ import (
 )
 
 const (
-	policyQueue      = "policy.issued"
-	deadLetterQueue  = "policy.issued.dlq"
+	policyQueue      = "insurance-policy-created"
+	deadLetterQueue  = "insurance-policy-created.dlq"
 	minBackoff       = 10 * time.Millisecond
 	disconnectedLog  = "policy consumer disconnected"
 	attachedLog      = "policy attached"
-	deadLetteredLog  = "policy.issued dead lettered"
-	requeuedLog      = "policy.issued requeued"
+	deadLetteredLog  = "insurance-policy-created message dead lettered"
+	requeuedLog      = "insurance-policy-created message requeued"
 	policyMessageID  = "019b0f6e-5c00-7000-8000-000000000002"
 	validPolicyIssue = `{"policy_id": 756969, "quote_id": 22345, "issued_at": "2026-12-08T10:00:00Z"}`
 )
@@ -196,7 +196,7 @@ func (b broker) issueTracedPolicy(t *testing.T, vhost, body string, headers amqp
 		Body:        []byte(body),
 	})
 	if err != nil {
-		t.Fatalf("publish policy.issued: %v", err)
+		t.Fatalf("publish insurance-policy-created: %v", err)
 	}
 }
 
@@ -224,7 +224,7 @@ func (b broker) deadLettered(t *testing.T, vhost string) amqp.Delivery {
 func TestConsumer(t *testing.T) {
 	b := startBroker(t)
 
-	t.Run("declares policy.issued with a dead letter queue", func(t *testing.T) {
+	t.Run("declares insurance-policy-created with a dead letter queue", func(t *testing.T) {
 		vhost := b.vhost(t)
 
 		b.consume(t, vhost, &handler{})
@@ -259,8 +259,8 @@ func TestConsumer(t *testing.T) {
 			{"insurance.events.dlx", deadLetterQueue},
 		} {
 			bindings := b.admin(t, http.MethodGet, "bindings/"+url.PathEscape(vhost)+"/e/"+binding.exchange+"/q/"+binding.queue, "")
-			if !strings.Contains(string(bindings), `"routing_key":"policy.issued"`) {
-				t.Fatalf("expected %s bound to %s with key policy.issued, got %s", binding.queue, binding.exchange, bindings)
+			if !strings.Contains(string(bindings), `"routing_key":"insurance-policy-created"`) {
+				t.Fatalf("expected %s bound to %s with key insurance-policy-created, got %s", binding.queue, binding.exchange, bindings)
 			}
 		}
 	})
@@ -336,7 +336,7 @@ func TestConsumer(t *testing.T) {
 			if quoteIDs := logs.texts(deadLetteredLog, "quote_id"); tc.calls == 0 && len(quoteIDs) > 0 {
 				t.Fatalf("expected no quote_id for a message that was not decoded, got %v", quoteIDs)
 			}
-			reason := "invalid policy.issued message"
+			reason := "invalid insurance-policy-created message"
 			if tc.fail != nil {
 				reason = tc.fail.Error()
 			}
@@ -502,8 +502,8 @@ func TestConsumer(t *testing.T) {
 			stop()
 
 			span := recorder.Ended()[0]
-			if span.Name() != "process policy.issued" || span.SpanKind() != trace.SpanKindConsumer || span.Status().Code != tc.status {
-				t.Fatalf("expected a process policy.issued consumer span with status %v, got %q kind %v status %v", tc.status, span.Name(), span.SpanKind(), span.Status())
+			if span.Name() != "process insurance-policy-created" || span.SpanKind() != trace.SpanKindConsumer || span.Status().Code != tc.status {
+				t.Fatalf("expected a process insurance-policy-created consumer span with status %v, got %q kind %v status %v", tc.status, span.Name(), span.SpanKind(), span.Status())
 			}
 			if span.SpanContext().TraceID().String() != "4bf92f3577b34da6a3ce929d0e0e4736" || span.Parent().SpanID().String() != "00f067aa0ba902b7" {
 				t.Fatalf("expected the span under the trace of the message, got trace %s parent %s", span.SpanContext().TraceID(), span.Parent().SpanID())

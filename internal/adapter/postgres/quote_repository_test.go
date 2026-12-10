@@ -90,7 +90,7 @@ func TestQuoteRepository(t *testing.T) {
 		}
 	})
 
-	t.Run("save records quote.received in the outbox", func(t *testing.T) {
+	t.Run("save records insurance-quote-received in the outbox", func(t *testing.T) {
 		quote, _, _ := domaintest.ValidScenario()
 		saved, _ := repository.Save(ctx, quote)
 
@@ -107,8 +107,8 @@ func TestQuoteRepository(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read outbox: %v", err)
 		}
-		if eventType != "quote.received" || version != 7 {
-			t.Fatalf("expected quote.received with a uuid v7 id, got %q and version %d", eventType, version)
+		if eventType != "insurance-quote-received" || version != 7 {
+			t.Fatalf("expected insurance-quote-received with a uuid v7 id, got %q and version %d", eventType, version)
 		}
 		if !occurredAt.Equal(saved.CreatedAt) {
 			t.Fatalf("expected the event to occur at %v, got %v", saved.CreatedAt, occurredAt)
