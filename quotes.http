@@ -18,8 +18,8 @@ Content-Type: application/json
 ### Get the quote
 GET {{baseUrl}}/quotes/{{quoteId}}
 
-### Read the quote.received messages without removing them
-POST {{rabbitmqUrl}}/api/queues/%2F/quote.received/get
+### Read the insurance-quote-received messages without removing them
+POST {{rabbitmqUrl}}/api/queues/%2F/insurance-quote-received/get
 Authorization: Basic quotes quotes
 Content-Type: application/json
 
@@ -31,7 +31,7 @@ Authorization: Basic quotes quotes
 Content-Type: application/json
 
 {
-  "routing_key": "policy.issued",
+  "routing_key": "insurance-policy-created",
   "properties": {"content_type": "application/json"},
   "payload": "{\"policy_id\": {{policyId}}, \"quote_id\": {{quoteId}}, \"issued_at\": \"2026-12-08T10:00:00Z\"}",
   "payload_encoding": "string"
@@ -46,14 +46,14 @@ Authorization: Basic quotes quotes
 Content-Type: application/json
 
 {
-  "routing_key": "policy.issued",
+  "routing_key": "insurance-policy-created",
   "properties": {"content_type": "application/json"},
   "payload": "{\"policy_id\": 1, \"quote_id\": 999999999, \"issued_at\": \"2026-12-08T10:00:00Z\"}",
   "payload_encoding": "string"
 }
 
 ### Read the dead letter queue without removing the messages
-POST {{rabbitmqUrl}}/api/queues/%2F/policy.issued.dlq/get
+POST {{rabbitmqUrl}}/api/queues/%2F/insurance-policy-created.dlq/get
 Authorization: Basic quotes quotes
 Content-Type: application/json
 

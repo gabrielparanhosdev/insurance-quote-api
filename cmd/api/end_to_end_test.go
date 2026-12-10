@@ -186,7 +186,7 @@ func (a api) scrape(t *testing.T) string {
 
 func (a api) consuming(t *testing.T) bool {
 	t.Helper()
-	queue, err := a.channel(t).QueueDeclarePassive("policy.issued", true, false, false, false, nil)
+	queue, err := a.channel(t).QueueDeclarePassive("insurance-policy-created", true, false, false, false, nil)
 	return err == nil && queue.Consumers > 0
 }
 
@@ -276,14 +276,14 @@ func eventually(t *testing.T, what string, condition func() bool) {
 
 func issuePolicy(t *testing.T, channel *amqp.Channel, quoteID, policyID int64, headers amqp.Table) {
 	t.Helper()
-	err := channel.PublishWithContext(context.Background(), "insurance.events", "policy.issued", false, false, amqp.Publishing{
+	err := channel.PublishWithContext(context.Background(), "insurance.events", "insurance-policy-created", false, false, amqp.Publishing{
 		ContentType: "application/json",
 		MessageId:   fmt.Sprintf("policy-%d", policyID),
 		Headers:     headers,
 		Body:        fmt.Appendf(nil, `{"policy_id":%d,"quote_id":%d,"issued_at":"2026-12-08T10:00:00Z"}`, policyID, quoteID),
 	})
 	if err != nil {
-		t.Fatalf("publish policy.issued: %v", err)
+		t.Fatalf("publish insurance-policy-created: %v", err)
 	}
 }
 
@@ -334,14 +334,14 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("expected %s, got %s", want, body)
 		}
 		if !app.consuming(t) {
-			t.Fatal("expected a consumer on policy.issued once ready")
+			t.Fatal("expected a consumer on insurance-policy-created once ready")
 		}
 	})
 
 	t.Run("traces a quote through the catalog, the cache and the broker", func(t *testing.T) {
 		channel := app.channel(t)
 		created := app.createQuote(t)
-		message := receive(t, channel, "quote.received")
+		message := receive(t, channel, "insurance-quote-received")
 		issuePolicy(t, channel, created.ID, 756968, amqp.Table{"traceparent": message.Headers["traceparent"]})
 
 		var server testsupport.Span
@@ -354,8 +354,8 @@ func TestEndToEnd(t *testing.T) {
 			}
 			return false
 		})
-		eventually(t, "the policy.issued span", func() bool {
-			return slices.ContainsFunc(app.collector.Spans(), func(span testsupport.Span) bool { return span.Name == "process policy.issued" })
+		eventually(t, "the insurance-policy-created span", func() bool {
+			return slices.ContainsFunc(app.collector.Spans(), func(span testsupport.Span) bool { return span.Name == "process insurance-policy-created" })
 		})
 		var catalog, cache, published, processed int
 		for _, span := range app.collector.Spans() {
@@ -365,7 +365,7 @@ func TestEndToEnd(t *testing.T) {
 			if span.Name == "publish insurance.events" && span.Kind == "SPAN_KIND_PRODUCER" && span.Attributes["messaging.message.id"] == message.MessageId {
 				published++
 			}
-			if span.Name == "process policy.issued" && span.Kind == "SPAN_KIND_CONSUMER" {
+			if span.Name == "process insurance-policy-created" && span.Kind == "SPAN_KIND_CONSUMER" {
 				processed++
 			}
 			if span.Kind == "SPAN_KIND_CLIENT" && strings.HasPrefix(span.Attributes["url.full"], os.Getenv("CATALOG_URL")) {
@@ -387,10 +387,10 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("expected a new quote without policy, got %d", *created.InsurancePolicyID)
 		}
 
-		message := receive(t, channel, "quote.received")
+		message := receive(t, channel, "insurance-quote-received")
 		published := decode[quote](t, message.Body)
-		if published.ID != created.ID || published.ProductID != created.ProductID || message.Type != "quote.received" || message.MessageId == "" {
-			t.Fatalf("expected quote.received for quote %d with a message id, got %s (type %q, id %q)", created.ID, message.Body, message.Type, message.MessageId)
+		if published.ID != created.ID || published.ProductID != created.ProductID || message.Type != "insurance-quote-received" || message.MessageId == "" {
+			t.Fatalf("expected insurance-quote-received for quote %d with a message id, got %s (type %q, id %q)", created.ID, message.Body, message.Type, message.MessageId)
 		}
 
 		policyID := int64(756969)
@@ -404,7 +404,7 @@ func TestEndToEnd(t *testing.T) {
 		if *attached.InsurancePolicyID != policyID {
 			t.Fatalf("expected policy %d on quote %d, got %d", policyID, created.ID, *attached.InsurancePolicyID)
 		}
-		if dead := pending(t, channel, "policy.issued.dlq"); dead != 0 {
+		if dead := pending(t, channel, "insurance-policy-created.dlq"); dead != 0 {
 			t.Fatalf("expected nothing dead lettered, got %d", dead)
 		}
 		exposition := app.scrape(t)
@@ -478,7 +478,7 @@ func TestEndToEnd(t *testing.T) {
 		if err := lock.Conn().QueryRow(ctx, "SELECT insurance_policy_id FROM quotes WHERE id = $1", created.ID).Scan(&attached); err != nil || attached != policyID {
 			t.Fatalf("expected policy %d on quote %d, got %d (%v)", policyID, created.ID, attached, err)
 		}
-		if queued, dead := pending(t, channel, "policy.issued"), pending(t, channel, "policy.issued.dlq"); queued != 0 || dead != 0 {
+		if queued, dead := pending(t, channel, "insurance-policy-created"), pending(t, channel, "insurance-policy-created.dlq"); queued != 0 || dead != 0 {
 			t.Fatalf("expected the policy acked, got %d queued and %d dead lettered", queued, dead)
 		}
 		if app.healthy() || app.consuming(t) {
