@@ -29,13 +29,19 @@ curl localhost:8080/ready
 {"status":"ready","checks":{"consumer":"up","database":"up"}}
 ```
 
-If port 8080 is taken on your machine, choose another one with `API_PORT`:
+Compose works without a `.env` file, using the defaults below. To change the API port or the local credentials, copy [`.env.example`](.env.example) to `.env` and edit it. Compose reads `.env` on its own, and Git ignores it:
+
+```sh
+cp .env.example .env
+```
+
+If port 8080 is taken on your machine, set `API_PORT=8090` in `.env`, or pass it for a single run:
 
 ```sh
 API_PORT=8090 docker compose up -d --build
 ```
 
-Every port is bound to `127.0.0.1` only.
+Every port is bound to `127.0.0.1` only. The credentials below are the defaults.
 
 | Service | Address | Credentials |
 | --- | --- | --- |
